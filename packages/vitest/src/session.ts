@@ -17,12 +17,13 @@ import {
   hash,
   numberDuplicates,
   RECURSIVE_READ,
+  RunnerSetupError,
   testFingerprint,
   relativePath as relative,
 } from '@mizchi/mutator-core';
 import type { TestCase, TestModule, TestProject, TestRunResult, Vitest } from 'vitest/node';
-import type { Plugin, UserWorkspaceConfig } from 'vitest/config';
-import { MutantRegistry, type PluginOptions, mutatorPlugin } from './plugin.ts';
+import type { Plugin } from 'vitest/config';
+import { INSTRUMENT_PLUGIN, MutantRegistry, type PluginOptions, mutatorPlugin } from './plugin.ts';
 import type {} from './provided.ts';
 import { resolveTestRuntime } from './runtime.ts';
 import { collectDeps, relatedTestFiles } from './dependencies.ts';
@@ -220,18 +221,13 @@ async function start(options: SessionOptions, registry: MutantRegistry): Promise
   const runtime = resolveTestRuntime(options.root, options.configFile);
   const { createVitest } = await import(pathToFileURL(runtime.node).href) as typeof import('vitest/node');
   const watch = new FailureWatch();
-  // Programmatic Vite plugins are not inherited by inline Vitest projects.
-  // Each project needs fresh plugin instances attached before its Vite server starts.
+  // Each Vite server needs fresh plugin instances.
   const plugins = (): Plugin[] => [
     {
       name: 'mutator:test-runtime',
       enforce: 'pre',
       config(config) {
-        // Installed, the setup file lives under node_modules and would be externalized; Node would then
-        // resolve its `vitest` import from this adapter's own peer, which may be another copy than the
-        // project's (pnpm splits Vitest by peer variants). Inline it so `resolveId` below applies.
-        const deps = ((config.test ??= {}).server ??= {}).deps ??= {};
-        if (deps.inline !== true) deps.inline = [...(deps.inline ?? []), SETUP_ID];
+        inlineSetupFile(config.test ??= {});
       },
       resolveId(source, importer) {
         if (source !== 'vitest' || !importer || normalize(importer.split('?')[0]!) !== SETUP_FILE) return;
@@ -240,7 +236,6 @@ async function start(options: SessionOptions, registry: MutantRegistry): Promise
     },
     mutatorPlugin(registry, options),
   ];
-  const withPlugins = (project: UserWorkspaceConfig): UserWorkspaceConfig => ({ ...project, plugins: [...(project.plugins ?? []), ...plugins()] });
   const vitest = await createVitest(
     'test',
     {
@@ -263,14 +258,8 @@ async function start(options: SessionOptions, registry: MutantRegistry): Promise
       plugins: [
         {
           name: 'mutator:projects',
-          config(config) {
-            if (!config.test?.projects) return;
-            config.test.projects = config.test.projects.map((project) => {
-              if (typeof project === 'string') return project;
-              if (typeof project === 'function') return async (env) => withPlugins(await project(env));
-              if (project instanceof Promise) return project.then(withPlugins);
-              return withPlugins(project);
-            });
+          configureServer(server) {
+            attachToProjects(server.config, plugins);
           },
         },
         ...plugins(),
@@ -281,12 +270,64 @@ async function start(options: SessionOptions, registry: MutantRegistry): Promise
     // so keep test output visible on stderr instead.
     { stdout: process.stderr },
   );
+  // A project without the plugins would run the original code: its tests could never kill a mutant.
+  const bare = vitest.projects.filter((project) => Object.values(project.vite.environments).some((env) => !env.plugins.some((plugin) => plugin.name === INSTRUMENT_PLUGIN)));
+  if (bare.length > 0) {
+    await closeQuietly(vitest);
+    throw new RunnerSetupError(`mutator: cannot instrument the Vitest project${bare.length > 1 ? 's' : ''} ${bare.map((project) => `"${project.name}"`).join(', ')}: ${bare.length > 1 ? 'their' : 'its'} Vite server started without mutator's plugins. Projects added at run time (\`injectTestProjects\`) are not supported.`);
+  }
   vitest.provide('mutator', { active: null, hitLimit: DEFAULT_HIT_LIMIT, earlyExit: false });
   for (const project of vitest.projects) {
     project.config.setupFiles = [SETUP_FILE, ...project.config.setupFiles];
     project.config.fsModuleCache = false;
   }
   return { vitest, watch };
+}
+
+interface SetupDeps {
+  server?: { deps?: { inline?: true | (string | RegExp)[] } };
+}
+
+/**
+ * Installed, the setup file lives under node_modules and would be externalized; Node would then
+ * resolve its `vitest` import from this adapter's own peer, which may be another copy than the
+ * project's (pnpm splits Vitest by peer variants). Inline it so `mutator:test-runtime` resolves it.
+ */
+function inlineSetupFile(test: SetupDeps): void {
+  const deps = (test.server ??= {}).deps ??= {};
+  if (deps.inline !== true && !deps.inline?.includes(SETUP_ID)) deps.inline = [...(deps.inline ?? []), SETUP_ID];
+}
+
+/** The part of a Vite config resolved for a Vitest project that the plugins are added to. */
+interface ResolvedPlugins {
+  plugins: readonly Plugin[];
+  environments: Record<string, { plugins: readonly Plugin[] }>;
+}
+
+/**
+ * Programmatic plugins reach only the root Vite server. A project with a server of its own (a config
+ * file, a directory, an inline project that changes the Vite config or does not extend its declaring
+ * config, a project of a nested config) resolves its config without them. Vitest resolves every
+ * project's config before it starts the root server, and starts their servers after it: add fresh
+ * instances to each resolved config here. Vite copies the plugins into each environment while it
+ * resolves the config, and the environments take theirs when the server starts.
+ * `resolvedProjects` is internal to Vitest (5.0 and 5.1); `start` refuses any project this misses.
+ */
+function attachToProjects(rootConfig: object, plugins: () => Plugin[]): void {
+  const entries = (rootConfig as { test?: { resolvedProjects?: { viteConfig: ResolvedPlugins; projectConfig: SetupDeps }[] } }).test?.resolvedProjects ?? [];
+  // Projects that share a server (the root's, or browser instances) share its resolved config.
+  const attached = new Set<object>([rootConfig]);
+  for (const { viteConfig, projectConfig } of entries) {
+    // Each project builds its own externalization rules, also when it shares the root server.
+    inlineSetupFile(projectConfig);
+    if (attached.has(viteConfig)) continue;
+    attached.add(viteConfig);
+    const fresh = plugins();
+    // Where Vite puts a project's own `enforce: 'pre'` plugins: before its resolver and TypeScript transform.
+    const insert = (list: readonly Plugin[]) => (list as Plugin[]).splice(list.findLastIndex((plugin) => plugin.enforce === 'pre') + 1, 0, ...fresh);
+    insert(viteConfig.plugins);
+    for (const environment of Object.values(viteConfig.environments)) insert(environment.plugins);
+  }
 }
 
 async function closeQuietly(vitest: Vitest): Promise<void> {

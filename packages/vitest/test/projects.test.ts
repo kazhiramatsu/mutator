@@ -29,3 +29,29 @@ test('inline projects instrument sources and keep their setup and test identitie
     } finally { await other.close(); }
   } finally { await session.close(); }
 });
+
+test('projects with Vite servers of their own instrument sources', { timeout: 60_000 }, async () => {
+  const root = fileURLToPath(new URL('./fixtures/file-projects', import.meta.url));
+  const session = await createSession({ root, include: (file: string) => file === join(root, 'src', 'math.ts'), maxWorkers: 1 });
+  try {
+    const dry = await session.dryRun();
+    expect(dry.failed).toEqual([]);
+    const ids = [
+      'test/math.test.ts#[inline] add',
+      'test/math.test.ts#[file] add',
+      'packages/configured/test/math.test.ts#[configured] add',
+      'packages/bare/test/math.test.ts#[bare] add',
+      'packages/container/test/math.test.ts#[container (nested)] add',
+    ];
+    expect(dry.tests.map((t) => t.id).sort()).toEqual([...ids].sort());
+    const addition = session.mutants().find((m) => m.original === 'a + b' && m.replacement === 'a - b');
+    expect(addition).toBeDefined();
+    expect(dry.coverage.get(addition!.key)?.sort()).toEqual([...ids].sort());
+    for (const id of ids) expect(await session.runMutant(addition!.key, [id], { timeoutMs: 10_000 })).toMatchObject({ status: 'Killed', killedBy: [id] });
+  } finally { await session.close(); }
+});
+
+test('a project added after the servers start is refused, not run uninstrumented', { timeout: 30_000 }, async () => {
+  const root = fileURLToPath(new URL('./fixtures/injected-project', import.meta.url));
+  await expect(createSession({ root, include: () => false, maxWorkers: 1 })).rejects.toThrow(/cannot instrument the Vitest project "injected"/);
+});
