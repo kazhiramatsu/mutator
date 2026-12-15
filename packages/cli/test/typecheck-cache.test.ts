@@ -26,6 +26,26 @@ test('adding an ambient declaration invalidates compiler discovery inputs', () =
   expect(typeInputHash(root, inputs)).not.toBe(before);
 });
 
+test('tsrs verdicts are invalidated by a typescript installed in a parent folder, which would replace tsrs', async () => {
+  // Outside the workspace, whose own typescript would resolve.
+  const workspace = mkdtempSync(join(tmpdir(), 'mutator-types-'));
+  roots.push(workspace);
+  const root = join(workspace, 'packages/app');
+  mkdirSync(join(root, 'src'), { recursive: true });
+  mkdirSync(join(root, 'node_modules'));
+  writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({ compilerOptions: { strict: true, noEmit: true }, include: ['src'] }));
+  writeFileSync(join(root, 'src/a.ts'), 'export const a: number = 1;');
+  symlinkSync(fileURLToPath(new URL('../../typecheck/node_modules/tsrs', import.meta.url)), join(root, 'node_modules/tsrs'), 'dir');
+  const checker = await createTypeChecker({ root });
+  expect(checker?.version).toMatch(/ via tsrs$/);
+  const inputs = portableTypeInputs(root, [checker!.inputs]);
+  checker!.close();
+  const before = typeInputHash(root, inputs);
+  mkdirSync(join(workspace, 'node_modules'));
+  symlinkSync(fileURLToPath(new URL('../../typecheck/node_modules/typescript7', import.meta.url)), join(workspace, 'node_modules/typescript'), 'dir');
+  expect(typeInputHash(root, inputs)).not.toBe(before);
+});
+
 test('newly resolvable imports invalidate previously missing file inputs', () => {
   const root = mkdtempSync(join(tmpdir(), 'mutator-types-'));
   roots.push(root);

@@ -106,8 +106,11 @@ describe('createTypeChecker', () => {
       const { bad, fine, eq } = mutantsIn(root);
       expect([...checker!.check([bad, fine]).keys()]).toEqual(['bad']);
       expect(checker!.equivalent([eq])).toEqual(new Map([['eq', 'equivalent: box is never nullish']]));
-      // Installing typescript, which would replace tsrs, invalidates the verdicts.
-      expect(checker!.inputs.files).toEqual(expect.arrayContaining([join(root, 'src/a.ts'), join(installed('tsrs'), 'package.json'), join(root, 'node_modules/typescript/package.json')]));
+      // Installing typescript, which would replace tsrs, there or in a parent folder invalidates the verdicts.
+      expect(checker!.inputs.files).toEqual(expect.arrayContaining([
+        join(root, 'src/a.ts'), join(installed('tsrs'), 'package.json'),
+        join(root, 'node_modules/typescript/package.json'), join(dirname(root), 'node_modules/typescript/package.json'),
+      ]));
     } finally {
       checker!.close();
     }
