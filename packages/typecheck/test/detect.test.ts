@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -26,11 +26,38 @@ function copyFixture(name: string): string {
   return root;
 }
 
-function projectWith(alias: 'typescript6' | 'typescript7'): string {
+function projectWith(alias: 'typescript6' | 'typescript7' | 'typescript71'): string {
   const root = copyFixture(alias);
   symlinkSync(dirname(require.resolve(`${alias}/package.json`)), join(root, 'node_modules/typescript'));
   return root;
 }
+
+const installed = (name: string) => dirname(require.resolve(`${name}/package.json`));
+
+/**
+ * A copy of the fixture outside the workspace, whose own typescript would resolve, with these packages:
+ * `tsrs`, `typescript` (7), and `vite-plus`, whose tsrs a strict install keeps out of the project's `node_modules`.
+ */
+function isolatedProject(...packages: ('tsrs' | 'typescript' | 'vite-plus')[]): string {
+  // Windows' tmpdir() may be an 8.3 alias (RUNNER~1), which the compiler reports by its long name.
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'tc-isolated-')));
+  roots.push(root);
+  cpSync(fixture, root, { recursive: true });
+  mkdirSync(join(root, 'node_modules'));
+  if (packages.includes('tsrs')) symlinkSync(installed('tsrs'), join(root, 'node_modules/tsrs'));
+  if (packages.includes('typescript')) symlinkSync(installed('typescript7'), join(root, 'node_modules/typescript'));
+  if (packages.includes('vite-plus')) {
+    const vitePlus = join(root, 'node_modules/.pnpm/vite-plus@1.0.0/node_modules');
+    mkdirSync(vitePlus, { recursive: true });
+    mkdirSync(join(vitePlus, 'vite-plus'));
+    writeFileSync(join(vitePlus, 'vite-plus/package.json'), JSON.stringify({ name: 'vite-plus', version: '1.0.0', dependencies: { tsrs: '*' } }));
+    symlinkSync(installed('tsrs'), join(vitePlus, 'tsrs'));
+    symlinkSync(join(vitePlus, 'vite-plus'), join(root, 'node_modules/vite-plus'));
+  }
+  return root;
+}
+
+const tsrsVersion: string = require('tsrs/package.json').version;
 
 /** In `root`'s copy of the fixture: `bad` breaks the return type of `len`, `fine` does not, `eq` is proven equivalent. */
 function mutantsIn(root: string): Record<'bad' | 'fine' | 'eq', TypecheckMutant> {
@@ -52,15 +79,45 @@ afterAll(() => {
 describe('createTypeChecker', () => {
   test.each([
     ['typescript6', /^6\./],
-    ['typescript7', /^7\./],
+    ['typescript7', /^7\.0\./],
+    ['typescript71', /^7\.1\./],
   ] as const)('uses the project typescript (%s)', async (alias, version) => {
     const root = projectWith(alias);
     const checker = await createTypeChecker({ root });
     expect(checker).toBeDefined();
     try {
       expect(checker!.version).toMatch(version);
-      const { bad, fine } = mutantsIn(root);
+      const { bad, fine, eq } = mutantsIn(root);
       expect([...checker!.check([bad, fine]).keys()]).toEqual(['bad']);
+      expect(checker!.equivalent([eq])).toEqual(new Map([['eq', 'equivalent: box is never nullish']]));
+    } finally {
+      checker!.close();
+    }
+  });
+
+  test.each([
+    ['its own', ['tsrs']],
+    ['the one Vite+ brings', ['vite-plus']],
+  ] as const)('without typescript, checks with tsrs: %s', async (_, packages) => {
+    const root = isolatedProject(...packages);
+    const checker = await createTypeChecker({ root });
+    expect(checker?.version).toBe(`${tsrsVersion} via tsrs`);
+    try {
+      const { bad, fine, eq } = mutantsIn(root);
+      expect([...checker!.check([bad, fine]).keys()]).toEqual(['bad']);
+      expect(checker!.equivalent([eq])).toEqual(new Map([['eq', 'equivalent: box is never nullish']]));
+      // Installing typescript, which would replace tsrs, invalidates the verdicts.
+      expect(checker!.inputs.files).toEqual(expect.arrayContaining([join(root, 'src/a.ts'), join(installed('tsrs'), 'package.json'), join(root, 'node_modules/typescript/package.json')]));
+    } finally {
+      checker!.close();
+    }
+  });
+
+  test('the project typescript comes ahead of tsrs', async () => {
+    const root = isolatedProject('tsrs', 'vite-plus', 'typescript');
+    const checker = await createTypeChecker({ root });
+    try {
+      expect(checker!.version).toMatch(/^7\.\d+\.\d+$/);
     } finally {
       checker!.close();
     }
@@ -83,6 +140,7 @@ describe('createTypeChecker', () => {
 
   test.skipIf(!hasBun).each([
     ['typescript7', /^7\.\d+\.\d+ via bun check$/],
+    ['typescript71', /^7\.\d+\.\d+ via bun check$/],
     ['typescript6', /^6\./],
   ] as const)('with preferBun, Bun finds the type errors only for its own TypeScript major (%s)', async (alias, version) => {
     const root = projectWith(alias);
@@ -150,8 +208,8 @@ describe('checkInWorker', () => {
     expect(checked?.inputs.files).toContain(join(root, 'src/chain.ts'));
   });
 
-  test.each(['typescript6', 'typescript7'] as const)('streams results per batch, in the given order, before the final result (%s)', async (alias) => {
-    const root = projectWith(alias);
+  test.each(['typescript6', 'typescript7', 'typescript71', 'tsrs'] as const)('streams results per batch, in the given order, before the final result (%s)', async (alias) => {
+    const root = alias === 'tsrs' ? isolatedProject('tsrs') : projectWith(alias);
     const { bad, fine, eq } = mutantsIn(root);
     const batches: { keys: string[]; errors: string[]; equivalent: string[] }[] = [];
     const checked = await checkInWorker({ root, batchSize: 1 }, [fine, bad, eq], {

@@ -19,6 +19,7 @@ export interface PluginOptions {
 }
 
 const SOURCE = /\.[cm]?[jt]sx?$/;
+export const INSTRUMENT_PLUGIN = 'mutator:instrument';
 
 /** Collects mutants of every module transformed by the plugin. */
 export class MutantRegistry {
@@ -42,7 +43,7 @@ function isIncluded(include: PluginOptions['include'], file: string): boolean {
 
 export function mutatorPlugin(registry: MutantRegistry, options: PluginOptions): Plugin {
   return {
-    name: 'mutator:instrument',
+    name: INSTRUMENT_PLUGIN,
     enforce: 'pre',
     transform(code, id) {
       const file = id.split('?')[0]!;

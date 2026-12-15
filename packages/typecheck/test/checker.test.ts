@@ -6,12 +6,19 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
 import * as ts6 from 'typescript6';
 import * as ts7api from 'typescript7/unstable/sync';
+import * as ts71api from 'typescript71/sync';
+import { serverFS as ts71fs } from 'typescript71/fs';
+import * as tsrsApi from 'tsrs/sync';
+import { serverFS } from 'tsrs/fs';
 import { bunTypescriptVersion, createBunChecker } from '../src/bun.ts';
 import { createClassicChecker } from '../src/classic.ts';
 import { createNativeChecker } from '../src/native.ts';
+import { type SnapshotAPI, createSnapshotChecker } from '../src/snapshot.ts';
 import type { TypeChecker, TypecheckMutant } from '../src/types.ts';
 
 const ts7version: string = createRequire(import.meta.url)('typescript7/package.json').version;
+const ts71version: string = createRequire(import.meta.url)('typescript71/package.json').version;
+const tsrsVersion: string = createRequire(import.meta.url)('tsrs/package.json').version;
 const root = fileURLToPath(new URL('./fixtures/basic', import.meta.url));
 const file = join(root, 'src', 'a.ts');
 const source = readFileSync(file, 'utf8');
@@ -27,6 +34,9 @@ const replace = (key: string, original: string, replacement: string, at = file, 
 const backends: [string, (at?: string) => TypeChecker][] = [
   ['TypeScript 6 (compiler API)', (at = root) => createClassicChecker(ts6, { root: at, tsconfig: join(at, 'tsconfig.json') })],
   ['TypeScript 7 (native API)', (at = root) => createNativeChecker(ts7api, { root: at, tsconfig: join(at, 'tsconfig.json') }, ts7version)],
+  ['TypeScript 7.1 (snapshot API)', (at = root) => createSnapshotChecker({ sync: ts71api, serverFS: ts71fs }, { root: at, tsconfig: join(at, 'tsconfig.json') }, ts71version)],
+  // tsrs brands its paths and sentinels apart from TypeScript's, the same at run time.
+  ['tsrs (snapshot API)', (at = root) => createSnapshotChecker({ sync: tsrsApi, serverFS } as unknown as SnapshotAPI, { root: at, tsconfig: join(at, 'tsconfig.json') }, `${tsrsVersion} via tsrs`)],
 ];
 // Bun's checker proves no equivalences, so it only joins the type-error tests.
 // Only a missing Bun (or one without its checker) skips the Bun tests.

@@ -2,7 +2,7 @@
   "name": "@mizchi/mutator-typecheck",
   "version": "0.5.8",
   "type": "module",
-  "description": "Type-check mutants with the project's TypeScript (6 via the compiler API, 7 via the native API)",
+  "description": "Type-check mutants with the project's TypeScript (6 via the compiler API, 7 via the native API), or tsrs without it",
   "keywords": [
     "mutation-testing",
     "typescript"
@@ -43,7 +43,9 @@
     "@mizchi/mutator-core": "workspace:*"
   },
   "devDependencies": {
+    "tsrs": "7.1.0-rc.4",
     "typescript6": "npm:typescript@6.0.3",
-    "typescript7": "npm:typescript@7.0.2"
+    "typescript7": "npm:typescript@7.0.2",
+    "typescript71": "npm:typescript@7.1.1-rc"
   }
 }

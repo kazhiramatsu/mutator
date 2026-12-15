@@ -100,7 +100,7 @@ describe('typecheckJobs without a checker', () => {
     const logs: string[] = [];
     const result = await typecheckJobs('/nowhere', 'auto', mutants, (message) => logs.push(message), { createChecker: async () => undefined });
     expect(result.errors.size).toBe(0);
-    expect(logs).toEqual([expect.stringMatching(/^typecheck skipped: needs a tsconfig\.json and either the typescript package or Bun 1\.4\+/)]);
+    expect(logs).toEqual([expect.stringMatching(/^typecheck skipped: needs a tsconfig\.json and either the typescript or tsrs package \(Vite\+ brings tsrs\) or Bun 1\.4\+/)]);
   });
 
   test('true fails with the same reason', async () => {
