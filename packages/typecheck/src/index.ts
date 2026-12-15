@@ -21,16 +21,22 @@ export type TypeCheckerOptions = {
   log?: ((message: string) => void) | undefined;
 };
 
+/** `<name>/package.json` in the `node_modules` folder of `from` and of each of its parents, nearest first. */
+function candidates(from: string, name: string): string[] {
+  const manifests: string[] = [];
+  for (let dir = from; ; dir = dirname(dir)) {
+    manifests.push(join(dir, 'node_modules', name, 'package.json'));
+    if (dirname(dir) === dir) return manifests;
+  }
+}
+
 /**
  * `<name>/package.json` installed in a `node_modules` folder of `from` or its parents, through symlinks.
  * Not NODE_PATH, which pnpm's bin shims point at every package hoisted out of sight (Vite+'s tsrs too).
  */
 function installed(from: string, name: string): string | undefined {
-  for (let dir = from; ; dir = dirname(dir)) {
-    const manifest = join(dir, 'node_modules', name, 'package.json');
-    if (existsSync(manifest)) return realpathSync(manifest);
-    if (dirname(dir) === dir) return undefined;
-  }
+  const manifest = candidates(from, name).find((candidate) => existsSync(candidate));
+  return manifest && realpathSync(manifest);
 }
 
 /**
@@ -105,8 +111,8 @@ export async function createTypeChecker(options: TypeCheckerOptions): Promise<Ty
   }
   return {
     version: checker.version,
-    // With tsrs, also the typescript that would replace it once installed.
-    get inputs() { const inputs = checker.inputs; return { ...inputs, files: [...inputs.files, manifest, ...(tsrs ? [join(root, 'node_modules/typescript/package.json')] : [])] }; },
+    // With tsrs, also everywhere a typescript that would replace it could be installed.
+    get inputs() { const inputs = checker.inputs; return { ...inputs, files: [...inputs.files, manifest, ...(tsrs ? candidates(root, 'typescript') : [])] }; },
     check: (mutants) => checker.check(mutants),
     checkAsync: (mutants, onTimeout) => checker.checkAsync(mutants, onTimeout),
     equivalent: (mutants) => checker.equivalent(mutants),
