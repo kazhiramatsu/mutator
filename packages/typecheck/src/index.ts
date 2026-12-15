@@ -47,8 +47,9 @@ function resolveTsrs(root: string): string | undefined {
 
 /**
  * A type checker backed by the project's own `typescript`: the compiler API for
- * TypeScript <= 6, the native API (`typescript/unstable/sync`) for >= 7.
- * Without it, its `tsrs`, or the one Vite+ brings, through TypeScript 7.1's snapshot API (`tsrs/sync`).
+ * TypeScript <= 6, the native API (`typescript/unstable/sync`) for 7.0, and the snapshot API
+ * that replaced it (`typescript/sync`) for >= 7.1.
+ * Without it, its `tsrs`, or the one Vite+ brings, through the same snapshot API (`tsrs/sync`).
  * Without either, Bun's own checker (`bun check`, Bun 1.4+) when `bun` is available.
  * With `preferBun`, Bun's checker also finds the type errors when it bundles the project's
  * TypeScript major: it checks a batch of mutants per build, far faster, with the same verdicts;
@@ -81,19 +82,22 @@ export async function createTypeChecker(options: TypeCheckerOptions): Promise<Ty
   // tsrs through the package found (Vite+'s does not resolve from the project).
   const load = (specifier: string) => import(pathToFileURL((tsrs ? createRequire(tsrs) : require).resolve(specifier)).href);
   const major = Number.parseInt(version, 10);
+  const snapshot = async (pkg: 'typescript' | 'tsrs', label: string) => {
+    const [sync, { serverFS }] = await Promise.all([load(`${pkg}/sync`), load(`${pkg}/fs`)]);
+    return createSnapshotChecker({ sync, serverFS }, { root, tsconfig }, label);
+  };
   let checker: TypeChecker;
-  if (tsrs) {
-    const [sync, { serverFS }] = await Promise.all([load('tsrs/sync'), load('tsrs/fs')]);
-    checker = createSnapshotChecker({ sync, serverFS }, { root, tsconfig }, `${version} via tsrs`);
-  } else if (major >= 7) {
+  if (tsrs) checker = await snapshot('tsrs', `${version} via tsrs`);
+  else if (major >= 7) {
     const bunVersion = options.preferBun || ON_BUN ? bunTypescriptVersion(root) : undefined;
     const bun = bunVersion?.startsWith(`${major}.`) ? createBunChecker({ root, tsconfig, log }, bunVersion) : undefined;
     if (ON_BUN) {
       if (!bun) throw new Error(`TypeScript ${version}'s native API runs only on Node.js, and Bun checks with TypeScript ${bunVersion ?? 'none (before Bun 1.4)'}: run mutator with Node.js`);
       checker = bun;
     } else {
-      const native = createNativeChecker(await load('typescript/unstable/sync'), { root, tsconfig }, version);
-      checker = bun ? withBunErrors(native, bun) : native;
+      // TypeScript 7.1 replaced the native API's `unstable/sync` with the snapshot API (`sync`).
+      const project = own('typescript/sync') ? await snapshot('typescript', version) : createNativeChecker(await load('typescript/unstable/sync'), { root, tsconfig }, version);
+      checker = bun ? withBunErrors(project, bun) : project;
     }
   } else {
     const ts = await load('typescript');

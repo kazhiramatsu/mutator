@@ -1,4 +1,4 @@
-// TypeScript >= 7: the native (tsgo) API with a virtual file system overlay.
+// TypeScript 7.0: the native (tsgo) API (`unstable/sync`) with a virtual file system overlay; 7.1 replaced it (see snapshot.ts).
 import { readFileSync } from 'node:fs';
 import { normalize } from 'node:path';
 import type * as Native from 'typescript7/unstable/sync';

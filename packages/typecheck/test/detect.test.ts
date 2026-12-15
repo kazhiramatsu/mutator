@@ -26,7 +26,7 @@ function copyFixture(name: string): string {
   return root;
 }
 
-function projectWith(alias: 'typescript6' | 'typescript7'): string {
+function projectWith(alias: 'typescript6' | 'typescript7' | 'typescript71'): string {
   const root = copyFixture(alias);
   symlinkSync(dirname(require.resolve(`${alias}/package.json`)), join(root, 'node_modules/typescript'));
   return root;
@@ -79,15 +79,17 @@ afterAll(() => {
 describe('createTypeChecker', () => {
   test.each([
     ['typescript6', /^6\./],
-    ['typescript7', /^7\./],
+    ['typescript7', /^7\.0\./],
+    ['typescript71', /^7\.1\./],
   ] as const)('uses the project typescript (%s)', async (alias, version) => {
     const root = projectWith(alias);
     const checker = await createTypeChecker({ root });
     expect(checker).toBeDefined();
     try {
       expect(checker!.version).toMatch(version);
-      const { bad, fine } = mutantsIn(root);
+      const { bad, fine, eq } = mutantsIn(root);
       expect([...checker!.check([bad, fine]).keys()]).toEqual(['bad']);
+      expect(checker!.equivalent([eq])).toEqual(new Map([['eq', 'equivalent: box is never nullish']]));
     } finally {
       checker!.close();
     }
@@ -138,6 +140,7 @@ describe('createTypeChecker', () => {
 
   test.skipIf(!hasBun).each([
     ['typescript7', /^7\.\d+\.\d+ via bun check$/],
+    ['typescript71', /^7\.\d+\.\d+ via bun check$/],
     ['typescript6', /^6\./],
   ] as const)('with preferBun, Bun finds the type errors only for its own TypeScript major (%s)', async (alias, version) => {
     const root = projectWith(alias);
@@ -205,7 +208,7 @@ describe('checkInWorker', () => {
     expect(checked?.inputs.files).toContain(join(root, 'src/chain.ts'));
   });
 
-  test.each(['typescript6', 'typescript7', 'tsrs'] as const)('streams results per batch, in the given order, before the final result (%s)', async (alias) => {
+  test.each(['typescript6', 'typescript7', 'typescript71', 'tsrs'] as const)('streams results per batch, in the given order, before the final result (%s)', async (alias) => {
     const root = alias === 'tsrs' ? isolatedProject('tsrs') : projectWith(alias);
     const { bad, fine, eq } = mutantsIn(root);
     const batches: { keys: string[]; errors: string[]; equivalent: string[] }[] = [];

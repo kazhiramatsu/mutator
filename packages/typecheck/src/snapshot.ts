@@ -1,10 +1,10 @@
-// The snapshot API of TypeScript 7.1 (`<package>/sync`), which tsrs implements: a mutant is a
-// one-file layer over the project's snapshot, so nothing has to be swapped back.
+// The snapshot API of TypeScript >= 7.1 (`typescript/sync`), which tsrs implements too (`tsrs/sync`):
+// a mutant is a one-file layer over the project's snapshot, so nothing has to be swapped back.
 import { readFileSync } from 'node:fs';
 import { normalize } from 'node:path';
-import type * as Sync from 'tsrs/sync';
-import type { serverFS } from 'tsrs/fs';
-import type { Node } from 'tsrs/ast';
+import type * as Sync from 'typescript71/sync';
+import type { serverFS } from 'typescript71/fs';
+import type { Node } from 'typescript71/ast';
 import { checkEach } from './diff.ts';
 import { type AstNode, provenEquivalent } from './equivalent.ts';
 import type { CheckerOptions, TypeChecker } from './types.ts';
