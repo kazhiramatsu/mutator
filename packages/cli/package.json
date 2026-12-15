@@ -1,6 +1,6 @@
 {
   "name": "@mizchi/mutator",
-  "version": "0.5.8",
+  "version": "0.5.9",
   "type": "module",
   "description": "Diff-driven mutation testing for Vitest, Jest and Bun",
   "keywords": [
