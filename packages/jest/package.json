@@ -1,6 +1,6 @@
 {
   "name": "@mizchi/mutator-jest",
-  "version": "0.5.8",
+  "version": "0.5.9",
   "type": "module",
   "description": "Jest adapter for @mizchi/mutator-core (experimental)",
   "keywords": [

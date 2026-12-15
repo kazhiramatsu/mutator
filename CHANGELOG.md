@@ -1,6 +1,18 @@
 # Changelog
 
 
+## 0.5.9 - 2026-12-15
+
+### Added
+
+- **typecheck:** Check mutants with tsrs when typescript is missing
+
+### Fixed
+
+- **vitest:** Instrument projects that have a Vite server of their own
+- **typecheck:** Check TypeScript 7.1 through its snapshot API
+- **typecheck:** Invalidate tsrs verdicts when typescript lands in a parent folder
+
 ## 0.5.8 - 2026-12-09
 
 ### Added
