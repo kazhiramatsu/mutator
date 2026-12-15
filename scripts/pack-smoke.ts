@@ -62,10 +62,28 @@ function app(name: string, fixture: string, files: string[], dependencies: Recor
   return cwd;
 }
 
-function cli(cwd: string, args: string[], env: NodeJS.ProcessEnv = {}): string {
+function cliCommand(cwd: string, args: string[]): string[] {
   const pkg = join(cwd, 'node_modules', '@mizchi', 'mutator');
-  const entry = join(pkg, json(join(pkg, 'package.json')).bin.mutator);
-  return run(process.execPath, [entry, ...args], cwd, { NODE_DEBUG: [process.env.NODE_DEBUG, 'mutator'].filter(Boolean).join(','), ...env });
+  return [join(pkg, json(join(pkg, 'package.json')).bin.mutator), ...args];
+}
+
+const cliEnv = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => ({ NODE_DEBUG: [process.env.NODE_DEBUG, 'mutator'].filter(Boolean).join(','), ...env });
+
+function cli(cwd: string, args: string[], env: NodeJS.ProcessEnv = {}): string {
+  return run(process.execPath, cliCommand(cwd, args), cwd, cliEnv(env));
+}
+
+/** `cli`, also returning its progress log (stderr), which names e.g. the type checker. */
+function cliLogged(cwd: string, args: string[]): { stdout: string; stderr: string } {
+  const { stdout, stderr, status, signal, error } = spawnSync(process.execPath, cliCommand(cwd, args), {
+    cwd, env: { ...process.env, ...cliEnv({}) }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 300_000, maxBuffer: 8 * 1024 * 1024,
+  });
+  process.stdout.write(stdout ?? '');
+  if (status !== 0) {
+    process.stderr.write(stderr ?? '');
+    throw error ?? new Error(`mutator ${args.join(' ')} exited with ${signal ?? `code ${status}`}`);
+  }
+  return { stdout, stderr };
 }
 
 function mutation(cwd: string, args: string[], survivor: string, env: NodeJS.ProcessEnv = {}): void {
@@ -133,11 +151,11 @@ try {
     '@mizchi/mutator': mutator, 'vite-plus': json(join(repo, 'packages/vitest/test/fixtures/vite-plus/package.json')).devDependencies['vite-plus'],
   }, 'autoInstallPeers: false\nhoist: false\n');
   run(pnpmCommand, [...pnpmArgs, 'exec', 'vp', 'test'], vp);
-  const vpOut = cli(vp, ['--shard', '1/1', '-j', '1']);
+  const { stdout: vpOut, stderr: vpLog } = cliLogged(vp, ['--shard', '1/1', '-j', '1']);
   assert(vpOut.includes('shard: 1/1'));
   assert(vpOut.includes('age >= 18 -> age > 18'));
   assert.match(vpOut, /Killed [1-9]\d*/);
-  assert.match(vpOut, /typecheck \(TypeScript [^)]+ via tsrs\)/);
+  assert.match(vpLog, /typecheck \(TypeScript [^)]+ via tsrs\)/);
   assert.match(vpOut, /CompileError [1-9]\d*/);
 
   const allowBuilds = 'allowBuilds:\n  "@parcel/watcher": false\n  unrs-resolver: false\n';
