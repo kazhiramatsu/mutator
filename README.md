@@ -64,7 +64,7 @@ The Playwright adapter requires a Vite dev server and explicit opt-in. See the [
 | `@mizchi/mutator-jest` | Jest session (experimental, native ESM): wrapper transformer, setup files, one Jest process per run. |
 | `@mizchi/mutator-bun` | Bun session (experimental): sources instrumented in the CLI process, a preload serving them to `bun test --isolate`, one Bun process per run. |
 | `@mizchi/mutator-playwright` | Playwright session (experimental): Vite plugin for the dev server, test fixture for the page, one Playwright process per run. |
-| `@mizchi/mutator-typecheck` | type-checks mutants with the project's own TypeScript (compiler API for 6, native API for 7), or Bun's checker without it, so that ill-typed ones are reported as `CompileError`, and those the types prove equivalent as `Ignored`, without running. |
+| `@mizchi/mutator-typecheck` | type-checks mutants with the project's own TypeScript (compiler API for 6, native API for 7), or without it, with tsrs (the one Vite+ brings, too) or Bun's checker, so that ill-typed ones are reported as `CompileError`, and those the types prove equivalent as `Ignored`, without running. |
 | `@mizchi/mutator` | CLI / orchestration: git, snapshot, report. |
 
 ## Development

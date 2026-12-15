@@ -128,7 +128,8 @@ try {
   for (const skill of ['mutator', 'mutation-test-loop']) sameDirectory(join(basic, '.claude', 'skills', skill), join(repo, 'packages', 'cli', 'skills', skill));
   assert(cli(basic, ['init-skill']).includes('mutator is up to date'));
 
-  const vp = app('vite-plus', 'packages/vitest/test/fixtures/vite-plus', ['src', 'test', 'vite.config.ts'], {
+  // Without typescript (no hoisting, no auto-installed peers), mutants are type-checked with Vite+'s tsrs.
+  const vp = app('vite-plus', 'packages/vitest/test/fixtures/vite-plus', ['src', 'test', 'vite.config.ts', 'tsconfig.json'], {
     '@mizchi/mutator': mutator, 'vite-plus': json(join(repo, 'packages/vitest/test/fixtures/vite-plus/package.json')).devDependencies['vite-plus'],
   }, 'autoInstallPeers: false\nhoist: false\n');
   run(pnpmCommand, [...pnpmArgs, 'exec', 'vp', 'test'], vp);
@@ -136,6 +137,8 @@ try {
   assert(vpOut.includes('shard: 1/1'));
   assert(vpOut.includes('age >= 18 -> age > 18'));
   assert.match(vpOut, /Killed [1-9]\d*/);
+  assert.match(vpOut, /typecheck \(TypeScript [^)]+ via tsrs\)/);
+  assert.match(vpOut, /CompileError [1-9]\d*/);
 
   const allowBuilds = 'allowBuilds:\n  "@parcel/watcher": false\n  unrs-resolver: false\n';
   const jest = app('jest', 'packages/jest/test/fixtures/esm', ['src', '__tests__', 'jest.config.js'], {

@@ -8,6 +8,7 @@
 - `--config <file>` / `vitestConfig` selects the config.
 - `test.projects` of every kind (inline, config files, directories, globs, nested configs) is instrumented; test ids start with `[project]` when there are several. Projects added at run time with `injectTestProjects` stop the run with an error.
 - Everything is supported: static (module-level) mutants, weak mutation, `test.concurrent`, type checking, child-process detection.
+- Vite+ (vite-plus) projects use this adapter. Without `typescript` installed, mutants are type-checked with the `tsrs` that vite-plus brings for `vp check`.
 
 ## Jest (experimental)
 

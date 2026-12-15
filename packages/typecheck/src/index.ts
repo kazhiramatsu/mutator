@@ -1,11 +1,12 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { fork } from 'node:child_process';
 import { ON_BUN, bunTypescriptVersion, createBunChecker, withBunErrors } from './bun.ts';
 import { createClassicChecker } from './classic.ts';
 import { createNativeChecker } from './native.ts';
+import { createSnapshotChecker } from './snapshot.ts';
 import type { TypeChecker, TypecheckBatch, TypecheckMutant, TypecheckWorkerMessage, TypecheckWorkerResult } from './types.ts';
 
 export type { CheckerOptions, TypeChecker, TypecheckBatch, TypecheckMutant, TypecheckInputs, TypecheckSearch } from './types.ts';
@@ -21,9 +22,34 @@ export type TypeCheckerOptions = {
 };
 
 /**
+ * `<name>/package.json` installed in a `node_modules` folder of `from` or its parents, through symlinks.
+ * Not NODE_PATH, which pnpm's bin shims point at every package hoisted out of sight (Vite+'s tsrs too).
+ */
+function installed(from: string, name: string): string | undefined {
+  for (let dir = from; ; dir = dirname(dir)) {
+    const manifest = join(dir, 'node_modules', name, 'package.json');
+    if (existsSync(manifest)) return realpathSync(manifest);
+    if (dirname(dir) === dir) return undefined;
+  }
+}
+
+/**
+ * The `tsrs` (a Rust port of TypeScript 7.1) the project installs, or else the one Vite+ brings
+ * for `vp check` (a dependency of `vite-plus`, which a strict install keeps out of the project's
+ * `node_modules`): the path of its package.json.
+ */
+function resolveTsrs(root: string): string | undefined {
+  const own = installed(root, 'tsrs');
+  if (own) return own;
+  const vitePlus = installed(root, 'vite-plus');
+  return vitePlus && installed(dirname(vitePlus), 'tsrs');
+}
+
+/**
  * A type checker backed by the project's own `typescript`: the compiler API for
  * TypeScript <= 6, the native API (`typescript/unstable/sync`) for >= 7.
- * Without `typescript`, Bun's own checker (`bun check`, Bun 1.4+) when `bun` is available.
+ * Without it, its `tsrs`, or the one Vite+ brings, through TypeScript 7.1's snapshot API (`tsrs/sync`).
+ * Without either, Bun's own checker (`bun check`, Bun 1.4+) when `bun` is available.
  * With `preferBun`, Bun's checker also finds the type errors when it bundles the project's
  * TypeScript major: it checks a batch of mutants per build, far faster, with the same verdicts;
  * equivalences still come from the project's TypeScript.
@@ -36,18 +62,30 @@ export async function createTypeChecker(options: TypeCheckerOptions): Promise<Ty
   const tsconfig = options.tsconfig ?? join(root, 'tsconfig.json');
   if (!existsSync(tsconfig)) return undefined;
   const require = createRequire(join(root, 'package.json'));
-  let manifest: string;
-  try {
-    manifest = require.resolve('typescript/package.json');
-  } catch {
+  const own = (specifier: string) => {
+    try {
+      return require.resolve(specifier);
+    } catch {
+      return undefined;
+    }
+  };
+  const typescript = own('typescript/package.json');
+  // Its API runs on Node.js only, like TypeScript 7's (see below).
+  const tsrs = typescript || ON_BUN ? undefined : resolveTsrs(root);
+  const manifest = typescript ?? tsrs;
+  if (!manifest) {
     const bunVersion = bunTypescriptVersion(root);
     return bunVersion === undefined ? undefined : createBunChecker({ root, tsconfig, log }, bunVersion);
   }
   const version: string = JSON.parse(readFileSync(manifest, 'utf8')).version;
-  const load = (specifier: string) => import(pathToFileURL(require.resolve(specifier)).href);
+  // tsrs through the package found (Vite+'s does not resolve from the project).
+  const load = (specifier: string) => import(pathToFileURL((tsrs ? createRequire(tsrs) : require).resolve(specifier)).href);
   const major = Number.parseInt(version, 10);
   let checker: TypeChecker;
-  if (major >= 7) {
+  if (tsrs) {
+    const [sync, { serverFS }] = await Promise.all([load('tsrs/sync'), load('tsrs/fs')]);
+    checker = createSnapshotChecker({ sync, serverFS }, { root, tsconfig }, `${version} via tsrs`);
+  } else if (major >= 7) {
     const bunVersion = options.preferBun || ON_BUN ? bunTypescriptVersion(root) : undefined;
     const bun = bunVersion?.startsWith(`${major}.`) ? createBunChecker({ root, tsconfig, log }, bunVersion) : undefined;
     if (ON_BUN) {
@@ -63,7 +101,8 @@ export async function createTypeChecker(options: TypeCheckerOptions): Promise<Ty
   }
   return {
     version: checker.version,
-    get inputs() { const inputs = checker.inputs; return { ...inputs, files: [...inputs.files, manifest] }; },
+    // With tsrs, also the typescript that would replace it once installed.
+    get inputs() { const inputs = checker.inputs; return { ...inputs, files: [...inputs.files, manifest, ...(tsrs ? [join(root, 'node_modules/typescript/package.json')] : [])] }; },
     check: (mutants) => checker.check(mutants),
     checkAsync: (mutants, onTimeout) => checker.checkAsync(mutants, onTimeout),
     equivalent: (mutants) => checker.equivalent(mutants),

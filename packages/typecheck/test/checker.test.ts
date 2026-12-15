@@ -6,12 +6,16 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
 import * as ts6 from 'typescript6';
 import * as ts7api from 'typescript7/unstable/sync';
+import * as tsrsApi from 'tsrs/sync';
+import { serverFS } from 'tsrs/fs';
 import { bunTypescriptVersion, createBunChecker } from '../src/bun.ts';
 import { createClassicChecker } from '../src/classic.ts';
 import { createNativeChecker } from '../src/native.ts';
+import { createSnapshotChecker } from '../src/snapshot.ts';
 import type { TypeChecker, TypecheckMutant } from '../src/types.ts';
 
 const ts7version: string = createRequire(import.meta.url)('typescript7/package.json').version;
+const tsrsVersion: string = createRequire(import.meta.url)('tsrs/package.json').version;
 const root = fileURLToPath(new URL('./fixtures/basic', import.meta.url));
 const file = join(root, 'src', 'a.ts');
 const source = readFileSync(file, 'utf8');
@@ -27,6 +31,7 @@ const replace = (key: string, original: string, replacement: string, at = file, 
 const backends: [string, (at?: string) => TypeChecker][] = [
   ['TypeScript 6 (compiler API)', (at = root) => createClassicChecker(ts6, { root: at, tsconfig: join(at, 'tsconfig.json') })],
   ['TypeScript 7 (native API)', (at = root) => createNativeChecker(ts7api, { root: at, tsconfig: join(at, 'tsconfig.json') }, ts7version)],
+  ['tsrs (snapshot API)', (at = root) => createSnapshotChecker({ sync: tsrsApi, serverFS }, { root: at, tsconfig: join(at, 'tsconfig.json') }, `${tsrsVersion} via tsrs`)],
 ];
 // Bun's checker proves no equivalences, so it only joins the type-error tests.
 // Only a missing Bun (or one without its checker) skips the Bun tests.

@@ -112,7 +112,7 @@ export async function typecheckJobs(root: string, setting: boolean | 'auto', mut
   if (candidates.length === 0) return finish();
   const checker = await (options.createChecker ?? ((r) => createTypeChecker({ root: r, preferBun: options.preferBun, tsconfig: options.tsconfig, log })))(root);
   if (!checker) {
-    const missing = 'needs a tsconfig.json and either the typescript package or Bun 1.4+ (bun check)';
+    const missing = 'needs a tsconfig.json and either the typescript or tsrs package (Vite+ brings tsrs) or Bun 1.4+ (bun check)';
     if (setting === true) throw new Error(`typecheck: ${missing}`);
     log(`typecheck skipped: ${missing}; mutants that do not compile run as tests instead`);
     return EMPTY();
@@ -233,7 +233,7 @@ export function streamTypecheck(
   const done = run.then(
     (checked): TypecheckResult => {
       if (cached.missing.length > 0 && !checked) {
-        log('typecheck skipped: needs a tsconfig.json and either the typescript package or Bun 1.4+ (bun check); mutants that do not compile run as tests instead');
+        log('typecheck skipped: needs a tsconfig.json and either the typescript or tsrs package (Vite+ brings tsrs) or Bun 1.4+ (bun check); mutants that do not compile run as tests instead');
         return result;
       }
       const inputs = cachedInputs(root, cached.valid ? options.cache : undefined);
