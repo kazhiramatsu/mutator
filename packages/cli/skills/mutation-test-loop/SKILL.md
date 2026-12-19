@@ -91,13 +91,13 @@ Some mutants are equivalent: no input can tell the mutated code from the origina
 npx mutator accept <key> --reason "equivalent: <why no input can observe it>"
 ```
 
-This writes to `mutator.accepted.json`, together with where the mutant is (`file:line:col original -> replacement`). The file is committed and reviewed like code. `accept` does not check that the mutant is undetected: accept only keys from `gaps`. Once the file exists, later runs list in `acceptance.killed` the accepted mutants that a test detects now, and in `acceptance.stale` the entries whose mutant no longer exists. Remove both kinds from the file. A run of some files (`--include`) cannot judge the entries of the other files: while such a file exists, its entries are in neither list, which says nothing about them. Entries of a deleted file, and entries without a `where`, are judged by every run. Give a specific reason. If you are not sure the mutant is equivalent, leave it and say so in the summary rather than accepting it.
+This writes to `mutator.accepted.json`, together with where the mutant is (`file:line:col original -> replacement`). The file is committed and reviewed like code. `accept` does not check that the mutant is undetected: accept only keys from `gaps`. Once the file exists, later runs list in `acceptance.killed` the accepted mutants that a test detects now, in `acceptance.compileError` those that no longer type-check, and in `acceptance.stale` the entries whose mutant no longer exists. Remove all three kinds from the file. A run of some files (`--include`) cannot judge the entries of the other files: while such a file exists, its entries are in neither list, which says nothing about them. Entries of a deleted file, and entries without a `where`, are judged by every run. Give a specific reason. If you are not sure the mutant is equivalent, leave it and say so in the summary rather than accepting it.
 
 ## 5. Finish
 
 Run step 1 again (it re-runs the mutants your new tests cover, so it takes longer than the `--only` checks). Reconcile the ledger with that run before you stop: a `killed` mutant that is listed again (a later edit removed what killed it) goes back to open, and a gap the run lists that the ledger lacks gets a row. If closing a gap the final run found changes a test, run step 1 again and reconcile again: stop only after a run that follows every test edit, when every gap it lists has a verdict in the ledger.
 
-Then report, from the ledger:
+Remove from `mutator.accepted.json` the entries that the final run lists in `acceptance.killed`, `acceptance.compileError` or `acceptance.stale` (step 4). Then report, from the ledger:
 
 - how many gaps were killed and accepted, and which are `suspected bug`, `could not kill` or `not testable`
 - the tests you added or changed
