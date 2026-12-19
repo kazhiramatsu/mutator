@@ -71,7 +71,7 @@ export interface AgentReport {
     | { kind: 'unknownKey'; key: string; message: string }
     | { kind: 'childProcessTest'; test: string; command: string; message: string }
   )[];
-  acceptance?: { killed: string[]; stale: string[] };
+  acceptance?: { killed: string[]; stale: string[]; compileError: string[] };
   /** With --kill-matrix: tests that kill nothing, are subsumed by another test, or duplicate one. */
   killMatrix?: KillMatrixAnalysis;
   findings: WorkflowFinding[];
