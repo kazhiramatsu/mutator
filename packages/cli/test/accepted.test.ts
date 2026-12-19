@@ -40,6 +40,14 @@ describe('applyAcceptance', () => {
   test('an entry the run cannot judge is not stale', () => {
     expect(applyAcceptance(entries, accepted, (key) => key !== 'gone').stale).toEqual([]);
   });
+
+  test('lists accepted mutants that no longer type-check, not pending or absent ones', () => {
+    const run = [entry('ce', 'CompileError'), entry('p', 'Pending'), entry('s', 'Survived')];
+    const result = applyAcceptance(run, new Map([['ce', 'old'], ['p', 'old'], ['s', 'old'], ['gone', 'old']]));
+    expect(result.compileError).toEqual(['ce']);
+    expect(result.stale).toEqual(['gone']);
+    expect(result.entries.map((e) => e.status)).toEqual(['CompileError', 'Pending', 'Ignored']);
+  });
 });
 
 describe('staleJudge', () => {

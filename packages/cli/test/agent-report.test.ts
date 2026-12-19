@@ -125,3 +125,12 @@ test('marks covered survivors of removals as simplification candidates, with the
   };
   expect(formatAgentReport(report, root).gaps.map((g) => [g.key, g.simplify])).toEqual([['guard', 'condition'], ['unreached', undefined], ['value', undefined]]);
 });
+
+test('exposes accepted keys that no longer type-check', () => {
+  const report: Report = {
+    entries: [entry('CompileError')],
+    executed: 1, dryRunFiles: [], scope: 'all', score: 1, durationMs: 1, notRun: { sampled: 0, budget: 0 },
+    acceptance: { killed: [], stale: [], compileError: ['k1'] },
+  };
+  expect(formatAgentReport(report, root).acceptance).toEqual({ killed: [], stale: [], compileError: ['k1'] });
+});
