@@ -74,6 +74,14 @@ describe('formatSummary', () => {
     expect(text).not.toContain('k1');
   });
 
+  test('past 20 accepted mutants to clean up, points to the agent report, which lists every key', () => {
+    const entries = [...Array.from({ length: 21 }, (_, i) => entry(i, 'CompileError')), ...Array.from({ length: 21 }, (_, i) => entry(100 + i, 'Killed'))];
+    const report: Report = { entries, executed: 42, dryRunFiles: [], scope: 'all', score: 1, durationMs: 1, notRun: { sampled: 0, budget: 0 }, acceptance: { killed: entries.slice(21).map((e) => e.mutant.key), stale: [], compileError: entries.slice(0, 21).map((e) => e.mutant.key) } };
+    const text = formatSummary(report, '/p');
+    expect(text).toContain('  … 1 more (see acceptance.killed in --reporter agent)');
+    expect(text).toContain('  … 1 more (see acceptance.compileError in --reporter agent)');
+  });
+
   test('with --only, says the mutants were selected', () => {
     const report: Report = { entries: [{ ...entry(0, 'Killed'), focus: 'diff' }, entry(1, 'Pending')], executed: 1, dryRunFiles: [], scope: 'diff', score: 1, durationMs: 1, notRun: { sampled: 0, budget: 0 }, selection: 'only' };
     expect(formatSummary(report, '/p')).toContain('mutants: 1 selected with --only (2 in total');

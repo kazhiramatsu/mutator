@@ -105,9 +105,9 @@ export function formatSummary(report: Report, root: string, thresholds: Threshol
   }
   const { killed = [], stale = [], compileError = [] } = report.acceptance ?? {};
   const detected = new Set(killed);
-  list(lines, `accepted, but detected now - remove from ${ACCEPTED_FILE}:`, report.entries.filter((e) => detected.has(e.mutant.key)), root, true);
+  list(lines, `accepted, but detected now - remove from ${ACCEPTED_FILE}:`, report.entries.filter((e) => detected.has(e.mutant.key)), root, true, 'acceptance.killed in --reporter agent');
   const noLongerTypes = new Set(compileError);
-  list(lines, `accepted, but it no longer type-checks - remove from ${ACCEPTED_FILE} or update its type:`, report.entries.filter((e) => noLongerTypes.has(e.mutant.key)), root, true);
+  list(lines, `accepted, but it no longer type-checks - remove from ${ACCEPTED_FILE} or update its type:`, report.entries.filter((e) => noLongerTypes.has(e.mutant.key)), root, true, 'acceptance.compileError in --reporter agent');
   if (stale.length > 0) lines.push('', `accepted, but the mutant no longer exists - remove from ${ACCEPTED_FILE}:`, ...stale.map((key) => `  ${key}`));
   if (report.killMatrix) killMatrixSection(lines, report.killMatrix);
   if (report.regressions?.length) lines.push('', 'detection regressed - unchanged code was detected before, review the tests:', ...report.regressions.slice(0, MAX_LISTED).map((r) => `  ${r.key}  ${r.status}, previously killed by ${r.previousKillers.join(', ')}`));
@@ -135,13 +135,14 @@ function killMatrixSection(lines: string[], k: KillMatrixAnalysis): void {
   section('duplicates - the same kill set:', k.duplicates.map(({ tests, kills }) => `${tests.join(' = ')}  (${plural(kills, 'kill')})`));
 }
 
-function list(lines: string[], heading: string, entries: readonly ReportEntry[], root: string, withKey = false): void {
+/** `more`: where the entries past MAX_LISTED can be read. */
+function list(lines: string[], heading: string, entries: readonly ReportEntry[], root: string, withKey = false, more = '--reporter json or html'): void {
   if (entries.length === 0) return;
   lines.push('', heading);
   for (const e of entries.slice(0, MAX_LISTED)) {
     lines.push(`  ${location(e, root)}  ${e.status.padEnd(10)} ${oneLine(e.mutant.original)} -> ${oneLine(e.mutant.replacement)}${withKey ? `  ${e.mutant.key}` : ''}`);
   }
-  if (entries.length > MAX_LISTED) lines.push(`  … ${entries.length - MAX_LISTED} more (see --reporter json or html)`);
+  if (entries.length > MAX_LISTED) lines.push(`  … ${entries.length - MAX_LISTED} more (see ${more})`);
 }
 
 /**
