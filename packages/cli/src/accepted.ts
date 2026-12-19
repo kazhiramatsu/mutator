@@ -84,18 +84,21 @@ export function acceptMutants(file: string, keys: readonly string[], reason: str
 
 /**
  * Accepted mutants that went undetected become `Ignored` (out of the score and the gate).
- * `killed`: accepted mutants some test detects now, whose entry can go. `stale`: entries whose
- * mutant no longer exists, among those the run can judge (`judged`, see `staleJudge`).
+ * `killed`: accepted mutants some test detects now, whose entry can go. `compileError`: accepted
+ * mutants that no longer type-check, so their entry can go. `stale`: entries whose mutant no
+ * longer exists, among those the run can judge (`judged`, see `staleJudge`).
  */
-export function applyAcceptance(entries: readonly ReportEntry[], accepted: ReadonlyMap<string, string>, judged: (key: string) => boolean = () => true): { entries: ReportEntry[]; killed: string[]; stale: string[] } {
+export function applyAcceptance(entries: readonly ReportEntry[], accepted: ReadonlyMap<string, string>, judged: (key: string) => boolean = () => true): { entries: ReportEntry[]; killed: string[]; stale: string[]; compileError: string[] } {
   const killed: string[] = [];
+  const compileError: string[] = [];
   const out = entries.map((e) => {
     const reason = accepted.get(e.mutant.key);
     if (reason === undefined) return e;
     if (isUndetected(e.status)) return { ...e, status: 'Ignored' as const, accepted: reason };
     if (e.status === 'Killed' || e.status === 'Timeout' || e.status === 'RuntimeError') killed.push(e.mutant.key);
+    if (e.status === 'CompileError') compileError.push(e.mutant.key);
     return e;
   });
   const present = new Set(entries.map((e) => e.mutant.key));
-  return { entries: out, killed, stale: [...accepted.keys()].filter((k) => !present.has(k) && judged(k)) };
+  return { entries: out, killed, compileError, stale: [...accepted.keys()].filter((k) => !present.has(k) && judged(k)) };
 }

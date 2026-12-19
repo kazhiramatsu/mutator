@@ -103,9 +103,11 @@ export function formatSummary(report: Report, root: string, thresholds: Threshol
     lines.push('', 'accepted in critical regions:');
     for (const e of critical.accepted) lines.push(`  ${location(e, root)}  ${oneLine(e.mutant.original)} -> ${oneLine(e.mutant.replacement)}  (${e.accepted})`);
   }
-  const { killed = [], stale = [] } = report.acceptance ?? {};
+  const { killed = [], stale = [], compileError = [] } = report.acceptance ?? {};
   const detected = new Set(killed);
   list(lines, `accepted, but detected now - remove from ${ACCEPTED_FILE}:`, report.entries.filter((e) => detected.has(e.mutant.key)), root, true);
+  const noLongerTypes = new Set(compileError);
+  list(lines, `accepted, but it no longer type-checks - remove from ${ACCEPTED_FILE} or update its type:`, report.entries.filter((e) => noLongerTypes.has(e.mutant.key)), root, true);
   if (stale.length > 0) lines.push('', `accepted, but the mutant no longer exists - remove from ${ACCEPTED_FILE}:`, ...stale.map((key) => `  ${key}`));
   if (report.killMatrix) killMatrixSection(lines, report.killMatrix);
   if (report.regressions?.length) lines.push('', 'detection regressed - unchanged code was detected before, review the tests:', ...report.regressions.slice(0, MAX_LISTED).map((r) => `  ${r.key}  ${r.status}, previously killed by ${r.previousKillers.join(', ')}`));

@@ -59,11 +59,19 @@ describe('formatSummary', () => {
 
   test('counts accepted mutants and lists accepted entries that are killed now or gone', () => {
     const entries = [{ ...entry(0, 'Ignored'), accepted: 'equivalent' }, entry(1, 'Killed')];
-    const report: Report = { entries, executed: 1, dryRunFiles: [], scope: 'all', score: 1, durationMs: 1, notRun: { sampled: 0, budget: 0 }, acceptance: { killed: ['k1'], stale: ['gone'] } };
+    const report: Report = { entries, executed: 1, dryRunFiles: [], scope: 'all', score: 1, durationMs: 1, notRun: { sampled: 0, budget: 0 }, acceptance: { killed: ['k1'], stale: ['gone'], compileError: [] } };
     const text = formatSummary(report, '/p');
     expect(text).toContain('accepted: 1 undetected mutant (mutator.accepted.json)');
     expect(text).toMatch(/\naccepted, but detected now - remove from mutator\.accepted\.json:\n  src\/a\.ts:2:1 .*k1/);
     expect(text).toMatch(/\naccepted, but the mutant no longer exists - remove from mutator\.accepted\.json:\n  gone/);
+  });
+
+  test('lists accepted mutants that no longer type-check, but not pending ones', () => {
+    const entries = [entry(0, 'CompileError'), entry(1, 'Pending')];
+    const report: Report = { entries, executed: 0, dryRunFiles: [], scope: 'all', score: 1, durationMs: 1, notRun: { sampled: 1, budget: 0 }, acceptance: { killed: [], stale: [], compileError: ['k0'] } };
+    const text = formatSummary(report, '/p');
+    expect(text).toMatch(/\naccepted, but it no longer type-checks - remove from mutator\.accepted\.json or update its type:\n  src\/a\.ts:1:1 .*CompileError .*k0/);
+    expect(text).not.toContain('k1');
   });
 
   test('with --only, says the mutants were selected', () => {

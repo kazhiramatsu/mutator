@@ -188,10 +188,11 @@ export interface Report {
   /** With --since: skipped or todo tests on the changed lines of test files (they check nothing). */
   skippedTests?: { file: string; line: number; text: string }[];
   /**
-   * With accepted mutants: those detected now (their entry can go), and entries whose mutant no
-   * longer exists. Entries of files outside the run are in neither list.
+   * With accepted mutants: those detected now (their entry can go), those that no longer
+   * type-check, and entries whose mutant no longer exists. Entries of files outside the run are
+   * in neither list.
    */
-  acceptance?: { killed: string[]; stale: string[] };
+  acceptance?: { killed: string[]; stale: string[]; compileError: string[] };
   /** `only`: the reported mutants were selected with `only` (`scope` is then `diff`). */
   selection?: 'only';
   /** `only` keys that match no mutant (a typo, or code that changed). */
@@ -503,7 +504,7 @@ export async function runMutation(options: RunOptions): Promise<Report> {
       ...(uncollected ? { uncollectedTests: uncollected } : {}),
       ...(noCoverage ? { noCoverage: true as const } : {}),
       ...(skipped?.length ? { skippedTests: skipped } : {}),
-      ...(acceptance ? { acceptance: { killed: acceptance.killed, stale: acceptance.stale } } : {}),
+      ...(acceptance ? { acceptance: { killed: acceptance.killed, stale: acceptance.stale, compileError: acceptance.compileError } } : {}),
       ...(spawned.tests.length ? { childProcessTests: spawned.tests, childProcessMutants: possiblyInChildProcess(final, spawned.files, root) } : {}),
       // Before acceptance: an accepted survivor still shows which tests kill nothing.
       ...(options.killMatrix ? { killMatrix: analyzeKillMatrix(inScoreScope(report).map((e) => ({ ...e, key: e.mutant.key })), merged.tests.map((t) => t.id)) } : {}),

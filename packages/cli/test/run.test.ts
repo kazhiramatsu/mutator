@@ -161,7 +161,7 @@ describe('runMutation', { timeout: 60_000 }, () => {
     const entry = accepted.entries.find((e) => e.mutant.key === survivor.mutant.key)!;
     expect([entry.status, entry.accepted]).toEqual(['Ignored', 'equivalent']);
     expect(accepted.score).toBeGreaterThan(first.score);
-    expect(accepted.acceptance).toEqual({ killed: [], stale: ['gone'] });
+    expect(accepted.acceptance).toEqual({ killed: [], stale: ['gone'], compileError: [] });
     const again = await runMutation({ root });
     expect(again.executed).toBe(0);
     expect(again.entries.find((e) => e.mutant.key === survivor.mutant.key)!.status).toBe('Survived');
@@ -177,7 +177,7 @@ describe('runMutation', { timeout: 60_000 }, () => {
     // The mutant in math.ts still exists; only an entry of a file in the run, or of a deleted file, is stale.
     const narrowed = await runMutation({ root, typecheck: false, include: ['src/other.ts'], accepted, acceptedFiles });
     expect(narrowed.entries.every((e) => e.mutant.file.endsWith('other.ts'))).toBe(true);
-    expect(narrowed.acceptance).toEqual({ killed: [], stale: ['gone', 'removed'] });
+    expect(narrowed.acceptance).toEqual({ killed: [], stale: ['gone', 'removed'], compileError: [] });
     const all = await runMutation({ root, typecheck: false, accepted, acceptedFiles });
     expect(all.acceptance?.stale).toEqual(['gone', 'removed']);
   });
