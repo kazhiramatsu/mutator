@@ -25,15 +25,25 @@ export function checkEach(
 ): Map<string, string> {
   const result = new Map<string, string>();
   const baseline = new Map<string, string[]>();
+  let active: string | undefined;
+  const clearActive = () => {
+    if (active !== undefined) {
+      diagnose(active, undefined);
+      active = undefined;
+    }
+  };
   for (const m of mutants) {
     let before = baseline.get(m.file);
     if (!before) {
+      clearActive();
       before = diagnose(m.file, undefined);
       baseline.set(m.file, before);
     }
+    if (active !== m.file) clearActive();
+    active = m.file;
     const error = firstNewError(before, diagnose(m.file, applyMutant(read(m.file), m)));
     if (error) result.set(m.key, error);
   }
-  for (const file of baseline.keys()) diagnose(file, undefined);
+  clearActive();
   return result;
 }

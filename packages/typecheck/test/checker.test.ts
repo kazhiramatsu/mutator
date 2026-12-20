@@ -133,6 +133,24 @@ describe.each(checkers)('%s', (_name, create) => {
     }
   });
 
+  test('a mutant in one file does not leak into a later mutant of another file', () => {
+    const checker = create();
+    try {
+      const cycleFile = join(root, 'src', 'cycle.ts');
+      const cycleSource = readFileSync(cycleFile, 'utf8');
+      const depFile = join(root, 'src', 'cycle-dep.ts');
+      const depSource = readFileSync(depFile, 'utf8');
+      const result = checker.check([
+        replace('cycle-early', 'return 1;', 'return 2;', cycleFile, cycleSource),
+        replace('dep-void', 'return value();', 'return;', depFile, depSource),
+        replace('cycle-late', 'return 1;', 'return 3;', cycleFile, cycleSource),
+      ]);
+      expect([...result.keys()]).toEqual([]);
+    } finally {
+      checker.close();
+    }
+  });
+
   test('checks are independent: a mutant is reverted before the next one', () => {
     const checker = create();
     try {
