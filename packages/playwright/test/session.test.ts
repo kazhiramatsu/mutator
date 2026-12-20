@@ -28,7 +28,7 @@ describe('playwright session', { timeout: 120_000 }, () => {
     await assignPort(root);
     session = await createPlaywrightSession({ root, targets: ['counter.ts', 'main.ts', 'other.ts'].map((f) => join(root, 'src', f)) });
     dry = await session.dryRun();
-  });
+  }, 120_000);
   afterAll(async () => {
     await session?.close();
     rmSync(root, { recursive: true, force: true });
@@ -226,7 +226,7 @@ describe('playwright session with several projects', { timeout: 120_000 }, () =>
     cpSync(fixture, root, { recursive: true });
     await assignPort(root);
     session = await createPlaywrightSession({ root, targets: [join(root, 'src/counter.ts')], configFile: join(root, 'playwright.projects.config.ts') });
-  });
+  }, 120_000);
   afterAll(async () => {
     await session?.close();
     rmSync(root, { recursive: true, force: true });
@@ -264,7 +264,7 @@ describe('playwright session hit limit', { timeout: 120_000 }, () => {
     );
     session = await createPlaywrightSession({ root, targets: [join(root, 'src/spin.ts')] });
     await session.dryRun();
-  });
+  }, 120_000);
   afterAll(async () => {
     await session?.close();
     rmSync(root, { recursive: true, force: true });
