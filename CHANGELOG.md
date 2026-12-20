@@ -1,6 +1,14 @@
 # Changelog
 
 
+## 0.5.10 - 2026-12-20
+
+### Fixed
+
+- **cli:** Flag accepted mutants that no longer type-check by @Beehtrix
+- **cli:** Include compileError in AgentReport acceptance type by @Beehtrix
+- **cli:** Point the overflow of accepted cleanup lists to the agent report
+
 ## 0.5.9 - 2026-12-15
 
 ### Added
