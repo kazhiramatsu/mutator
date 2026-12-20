@@ -1,6 +1,6 @@
 {
   "name": "@mizchi/mutator-vitest",
-  "version": "0.5.9",
+  "version": "0.5.10",
   "type": "module",
   "description": "Vitest adapter for @mizchi/mutator-core",
   "keywords": [
