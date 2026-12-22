@@ -49,3 +49,49 @@ describe('skipHangs', () => {
     expect(run('for (let i = 0; i < 3; i = next(() => { j++; })) work();').skipped).toEqual([]);
   });
 });
+
+describe('computed loop steps', () => {
+  const helper = 'function stride(n: number): number { return Math.max(1, Math.floor(n / 10)); }';
+  const loop = 'for (let x = 0; x < n; x += step) count++;';
+  const source = `${helper}
+    export function samples(n: number) {
+      const step = stride(n);
+      let count = 0;
+      ${loop}
+      return count;
+    }`;
+  const steps = (src: string) => instrument('sample.ts', src, { skipHangs: true }).skipped.filter((s) => s.rule === 'loop-step');
+
+  test('only nonpositive constant returns of the step helper are skipped', () => {
+    const { skipped, mutants } = instrument('sample.ts', source, { skipHangs: true });
+    expect(skipped.map((s) => s.rule)).toEqual(['loop-step', 'loop-step', 'loop-advance']);
+    expect(skipped.slice(0, 2).map((s) => s.replacement)).toEqual(['{ return 0; }', '{ return -1; }']);
+    expect(mutants.filter((m) => m.mutator === 'FnValue').map((m) => m.replacement)).toEqual(['{ return 1; }']);
+    expect(mutants.some((m) => m.mutator === 'MethodExpression' && m.replacement === 'min')).toBe(true);
+    expect(instrument('sample.ts', source).mutants.filter((m) => m.mutator === 'FnValue')).toHaveLength(3);
+  });
+
+  test('supports a private arrow helper and an inclusive numeric bound', () => {
+    const arrow = source.replace(helper, 'const stride = (n: number): number => n + 1;').replace('x < n', 'x <= 5');
+    expect(steps(arrow).map((s) => s.replacement)).toEqual(['0', '-1']);
+  });
+
+  test.each([
+    ['empty range', 'x < n', 'x < 0'],
+    ['self comparison', 'x < n', 'x < x'],
+    ['mutable step', 'const step', 'let step'],
+    ['descending loop', 'x < n; x += step', 'x > n; x -= step'],
+    ['different counter', 'x < n', 'count < n'],
+    ['other exit', 'count++;', '{ if (count++ > 5) break; }'],
+    ['early return', 'count++;', '{ if (count++ > 5) return count; }'],
+    ['progress in body', 'count++;', '{ count++; x++; }'],
+    ['moving bound', 'count++;', '{ count++; n -= 2; }'],
+    ['guarded step', 'let count', 'if (step <= 0) return 0; let count'],
+    ['shared helper', 'return count;', 'return count + stride(1);'],
+    ['exported helper', 'function stride', 'export function stride'],
+    ['shadowed helper', 'samples(n: number)', 'samples(n: number, stride: (n: number) => number)'],
+    ['shadowed step', loop, `{ const step = 1; ${loop} }`],
+  ])('keeps the helper mutants (%s)', (_, from, to) => {
+    expect(steps(source.replace(from, to))).toEqual([]);
+  });
+});

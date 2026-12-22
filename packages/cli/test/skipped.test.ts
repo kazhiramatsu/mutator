@@ -33,6 +33,16 @@ describe('mutator skipped', () => {
   test('text format with nothing skipped', () => {
     expect(formatSkipped([])).toBe('skipped: 0\n');
   });
+
+  test('explains skipped step helpers at the site of the mutation', async () => {
+    writeFileSync(join(root, 'src/a.ts'), `function stride(n: number): number { return n + 1; }
+export function sample(n: number) {
+  const step = stride(n);
+  for (let x = 0; x < n; x += step) {}
+}`);
+    const { skipped } = await listSkipped({ root, runner: 'vitest', skipHangs: true });
+    expect(formatSkipped(skipped)).toContain('src/a.ts:1 FnValue { return n + 1; } -> { return 0; }  loop-step (timeout, heuristic)');
+  });
 });
 
 describe('--skip-subsumed', { timeout: 120_000 }, () => {

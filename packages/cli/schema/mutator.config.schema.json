@@ -184,7 +184,7 @@
       "type": "boolean"
     },
     "skipHangs": {
-      "description": "Skip mutants that likely hang a loop: reversing a for update, emptying the body a loop advances in (default false).",
+      "description": "Skip mutants that reverse a for update, empty a loop body that advances the loop, or make a forward loop step nonpositive (default false).",
       "type": "boolean"
     },
     "skipSubsumed": {

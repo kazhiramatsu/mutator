@@ -8,6 +8,7 @@ import { criticalLines, disabledBy } from './disable.ts';
 import { emitPlacement, headerInsertion, startsWithSourceParenRegex } from './emit.ts';
 import { calleeName, importBindings, isReference, moduleLoads, reexportBindings, topLevelInfo } from './facts.ts';
 import { hash } from './hash.ts';
+import { loopStepHelpers } from './loop-step.ts';
 import { type Candidate, type MutatorContext, OPT_IN_MUTATORS, mutators } from './mutators.ts';
 import { type Placement, findPlacement } from './placement.ts';
 import { runtimeHeader } from './runtime.ts';
@@ -38,7 +39,12 @@ export function instrument(file: string, source: string, options: InstrumentOpti
   const critical: Range[] = [];
   const ignoredBy = createIgnoreCheck(options.ignorers ?? [], file, source);
   const isArid = options.arid === false ? () => false : createAridCheck(source, options.arid ?? {});
-  const ctx: MutatorContext = { source, slice: (r) => source.slice(r.start, r.end), ...(options.minimalRelational ? { minimalRelational: true } : {}), ...(options.skipHangs ? { skipHangs: true } : {}) };
+  const ctx: MutatorContext = {
+    source,
+    slice: (r) => source.slice(r.start, r.end),
+    ...(options.minimalRelational ? { minimalRelational: true } : {}),
+    ...(options.skipHangs ? { skipHangs: true, loopStepHelpers: loopStepHelpers(program) } : {}),
+  };
 
   const tracker = createScopeTracker(source, program, parsed.comments);
   const path: string[] = [];
