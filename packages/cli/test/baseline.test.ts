@@ -41,6 +41,17 @@ describe('formatBaselineFailure', () => {
     expect(text.match(/Error: unhandled/g)).toHaveLength(1);
   });
 
+  test('shows the worker startup error once, followed by its cause', () => {
+    const id = 'Failed to start cloudflare-pool worker for /app/test/worker.test.ts';
+    const text = formatBaselineFailure({
+      failed: [id],
+      failures: new Map([[id, `Error: ${id}\nCaused by: TypeError: invalid /app/wrangler.jsonc`]]),
+    }, '/app');
+    expect(text).toContain('worker for test/worker.test.ts\n    Caused by: TypeError: invalid wrangler.jsonc');
+    expect(text.match(/Failed to start/g)).toHaveLength(1);
+    expect(text).not.toContain('/app/');
+  });
+
   test('bounds the number of failures and the size of each message', () => {
     const failed = Array.from({ length: 30 }, (_, i) => `t#${i}`);
     const long = `Error: ${'x'.repeat(2000)}\n${Array.from({ length: 20 }, (_, i) => `    at frame${i}`).join('\n')}`;
@@ -96,7 +107,7 @@ describe('the CLI explains a failing baseline', { timeout: 120_000 }, () => {
     const root = project({
       'src/a.ts': 'export function add(a: number, b: number): number {\n  return a + b;\n}\n',
       'test/a.test.ts': "import { expect, test } from 'vitest';\nimport { add } from '../src/a.ts';\ntest('adds', () => { expect(add(1, 2)).toBe(4); });\n",
-      'test/b.test.ts': "import { test } from 'vitest';\nimport { add } from '../src/a.ts';\nthrow new Error('boom while importing b');\ntest('never', () => { add(1, 1); });\n",
+      'test/b.test.ts': "import { test } from 'vitest';\nimport { add } from '../src/a.ts';\nthrow new Error('boom while importing b', { cause: new TypeError('invalid worker config') });\ntest('never', () => { add(1, 1); });\n",
     });
     const { status, stderr } = spawnSync(process.execPath, [cli, '--root', root, '--concurrency', '1', '--no-typecheck'], { encoding: 'utf8' });
     expect(status, stderr).toBe(4);
@@ -105,6 +116,7 @@ describe('the CLI explains a failing baseline', { timeout: 120_000 }, () => {
     expect(stderr).toMatch(/expected 3 to be 4/);
     expect(stderr).toContain('test/b.test.ts');
     expect(stderr).toContain('boom while importing b');
+    expect(stderr).toContain('Caused by: TypeError: invalid worker config');
     expect(stderr).toContain('hint:');
     // Stack frames under the project are shown relative to it.
     expect(stderr).not.toContain(root);

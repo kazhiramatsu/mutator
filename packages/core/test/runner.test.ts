@@ -1,6 +1,16 @@
 import { expect, test } from 'vitest';
 import { hash } from '../src/hash.ts';
-import { instrumentFlags, testFingerprint } from '../src/runner.ts';
+import { describeError, instrumentFlags, testFingerprint } from '../src/runner.ts';
+
+test('baseline errors include nested and serialized causes and stop at cycles', () => {
+  const outer = new Error('worker failed');
+  outer.cause = { name: 'TypeError', message: 'invalid config', cause: outer };
+  const message = describeError(outer);
+  expect(message).toContain('Error: worker failed\nCaused by: TypeError: invalid config');
+  expect(message.match(/worker failed/g)).toHaveLength(1);
+  expect(describeError({ message: 'pool failed', cause: new Error('worker failed', { cause: 'config missing' }) }))
+    .toBe('pool failed\nCaused by: Error: worker failed\nCaused by: config missing');
+});
 
 test("a test's fingerprint changes with its file's content and with its id", () => {
   expect(testFingerprint('h1', 'a.test.ts#adds')).toBe(hash('h1\0a.test.ts#adds'));

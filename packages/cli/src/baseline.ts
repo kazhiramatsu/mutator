@@ -59,9 +59,10 @@ function excerpt(message: string, id: string, root: string | undefined): string[
 export function formatBaselineFailure(dry: Pick<DryRunResult, 'failed' | 'failures'>, root?: string): string {
   const out = [`tests fail without mutants (${dry.failed.length}):`];
   for (const id of dry.failed.slice(0, MAX_FAILURES)) {
-    out.push(`  ${id}`);
+    const label = relativize(id, root);
+    out.push(`  ${label}`);
     const message = dry.failures?.get(id);
-    if (message) for (const line of excerpt(message, id, root)) out.push(`    ${line}`);
+    if (message) for (const line of excerpt(message, label, root)) out.push(`    ${line}`);
   }
   if (dry.failed.length > MAX_FAILURES) out.push(`  ... and ${dry.failed.length - MAX_FAILURES} more`);
   out.push(BASELINE_HINT);
