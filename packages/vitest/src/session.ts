@@ -23,8 +23,10 @@ import {
 } from '@mizchi/mutator-core';
 import type { TestCase, TestModule, TestProject, TestRunResult, Vitest } from 'vitest/node';
 import type { Plugin } from 'vitest/config';
+import { WORKERS_POOL, guardWorkersPool } from './pool-guard.ts';
 import { INSTRUMENT_PLUGIN, MutantRegistry, type PluginOptions, mutatorPlugin } from './plugin.ts';
 import type {} from './provided.ts';
+import { RunClock } from './run-clock.ts';
 import { resolveTestRuntime } from './runtime.ts';
 import { collectDeps, relatedTestFiles } from './dependencies.ts';
 
@@ -68,18 +70,18 @@ class FailureWatch {
   /** Ids of the test modules started since `arm`. */
   started = new Set<string>();
   private onFailure: (() => void) | undefined;
-  private onProgress: (() => void) | undefined;
+  private clock: RunClock | undefined;
 
-  arm(onFailure: (() => void) | undefined, onProgress?: () => void): void {
+  arm(onFailure: (() => void) | undefined, clock: RunClock): void {
     this.failed = [];
     this.started = new Set();
     this.onFailure = onFailure;
-    this.onProgress = onProgress;
+    this.clock = clock;
   }
 
   disarm(): { failed: TestCase[]; started: ReadonlySet<string> } {
     this.onFailure = undefined;
-    this.onProgress = undefined;
+    this.clock = undefined;
     return { failed: this.failed, started: this.started };
   }
 
@@ -88,12 +90,21 @@ class FailureWatch {
     if (this.onFailure) this.started.add(module.id);
   }
 
+  // The worker waits for this report before it runs the module's tests.
+  onTestModuleCollected(module: TestModule): void {
+    this.clock?.loaded(module.id);
+  }
+
+  onTestModuleEnd(module: TestModule): void {
+    this.clock?.finished(module.id);
+  }
+
   onTestCaseReady(): void {
-    this.onProgress?.();
+    this.clock?.progress();
   }
 
   onTestCaseResult(test: TestCase): void {
-    this.onProgress?.();
+    this.clock?.progress();
     if (!this.onFailure) return;
     this.started.add(test.module.id);
     if (test.result().state !== 'failed') return;
@@ -134,7 +145,7 @@ export async function createSession(options: SessionOptions): Promise<Session> {
         if (configFile) files.add(configFile);
         for (const file of configFileDependencies) files.add(file);
         // The Workers pool reads Wrangler bindings after Vite has loaded the config.
-        if (project.config.pool === 'cloudflare-pool') {
+        if (project.config.pool === WORKERS_POOL) {
           for (const file of ['wrangler.jsonc', 'wrangler.json', 'wrangler.toml']) files.add(resolve(project.config.root, file));
         }
         for (const f of project.config.setupFiles) if (f !== SETUP_FILE) files.add(f);
@@ -193,25 +204,11 @@ export async function createSession(options: SessionOptions): Promise<Session> {
       );
       const previousModules = new Map(specs.map((spec) => [spec.taskId, spec.testModule]));
       const started = performance.now();
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      let stall: ReturnType<typeof setTimeout> | undefined;
-      let expire: (value: 'timeout') => void = () => {};
-      const timeout = new Promise<'timeout'>((resolve) => {
-        expire = resolve;
-        timer = setTimeout(() => resolve('timeout'), timeoutMs);
-      });
-      const progress = () => {
-        if (stallMs === undefined) return;
-        clearTimeout(stall);
-        stall = setTimeout(() => expire('timeout'), stallMs);
-      };
-      progress();
+      const clock = new RunClock({ timeoutMs, stallMs, countLoading: isStatic, files: specs.length });
       const current = vitest;
       const currentWatch = watch;
-      currentWatch.arm(earlyExit ? () => void current.cancelCurrentRun('test-failure') : () => {}, progress);
-      const outcome = await Promise.race([run(key, hitLimit, specs, earlyExit), timeout]);
-      clearTimeout(timer);
-      clearTimeout(stall);
+      currentWatch.arm(earlyExit ? () => void current.cancelCurrentRun('test-failure') : () => {}, clock);
+      const outcome = await Promise.race([run(key, hitLimit, specs, earlyExit), clock.expired]).finally(() => clock.stop());
       const { failed: observed, started: startedModules } = currentWatch.disarm();
       const durationMs = performance.now() - started;
       if (outcome === 'timeout') {
@@ -300,6 +297,7 @@ async function start(options: SessionOptions, registry: MutantRegistry): Promise
     await closeQuietly(vitest);
     throw new RunnerSetupError(`mutator: cannot instrument the Vitest project${bare.length > 1 ? 's' : ''} ${bare.map((project) => `"${project.name}"`).join(', ')}: ${bare.length > 1 ? 'their' : 'its'} Vite server started without mutator's plugins. Projects added at run time (\`injectTestProjects\`) are not supported.`);
   }
+  guardWorkersPool(vitest);
   vitest.provide('mutator', { active: null, hitLimit: DEFAULT_HIT_LIMIT, earlyExit: false });
   for (const project of vitest.projects) {
     project.config.setupFiles = [SETUP_FILE, ...project.config.setupFiles];

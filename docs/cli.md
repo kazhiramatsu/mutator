@@ -102,6 +102,8 @@ A mutant run that does not finish is reported as `Timeout` (counted as detected)
 - a stall timeout: no test starts or finishes within 3x the slowest selected test plus 10 s;
 - a total timeout: 1.5x the summed dry-run duration of the selected tests plus 5 s.
 
+With Vitest, both timeouts stand still while the run waits for a test file to load, unless the mutant itself runs during loading (a static mutant). Waiting for a file to load has its own limit: 60 s, or the total timeout if that is longer.
+
 The two timeouts are derived from the dry run, so a machine that is busier during the mutant runs (CI neighbours, parallel jobs) can push a correct but slow run past them. A run that ran out of time is therefore re-run once with 3x both budgets, and only a second timeout is reported as `Timeout`. A run stopped by the hit limit has proved a loop and is not re-run. The text summary says how many runs were re-run, e.g. `timeouts re-run with a longer budget: 2 (1 timed out again)`.
 
 A `RuntimeError` (the run failed outside any test: a test file that fails to load, an unhandled error) is re-run once with the same budget, and counts only if it fails that way again. Without it, an error that a flaky test file raises under load is credited as a detection of whatever mutant was running. The summary reports these too: `runtime errors re-run to confirm them: 3 (1 failed again)`.
