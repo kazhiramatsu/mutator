@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PluginError, defineIgnorer, defineMutator, definePlugin, numericMutations } from '@mizchi/mutator-core';
+import { PluginError, defineIgnorer, defineMutator, definePlugin, nullishMutations, numericMutations } from '@mizchi/mutator-core';
 import { afterEach, describe, expect, test } from 'vitest';
 import { ConfigError } from '../src/config.ts';
 import { type PluginSpec, loadPlugins } from '../src/plugins.ts';
@@ -47,6 +47,22 @@ afterEach(() => {
 });
 
 describe('plugins', { timeout: 60_000 }, () => {
+  test('a zero override kills the surviving nullish-to-OR mutant', async () => {
+    const root = project({
+      'src/a.ts': 'export function cap(options: { capMs?: number }): number { return options.capMs ?? 5000; }\n',
+      'mutators/defaults.ts': `import { nullishMutations } from ${JSON.stringify(core)};\nexport default nullishMutations({ logicalOr: true, alwaysFallback: true });\n`,
+      'test/a.test.ts': "import { expect, test } from 'vitest';\nimport { cap } from '../src/a.ts';\ntest('cap', () => { expect(cap({})).toBe(5000); expect(cap({ capMs: 10 })).toBe(10); });\n",
+    });
+    const run = () => runMutation({ root, concurrency: 1, plugins: ['./mutators/defaults.ts'] });
+    const before = await run();
+    expect(before.entries.find((e) => e.mutant.mutator === 'AlwaysFallback')?.status).toBe('Killed');
+    expect(before.entries.find((e) => e.mutant.mutator === 'NullishToOr')?.status).toBe('Survived');
+    const file = join(root, 'test/a.test.ts');
+    writeFileSync(file, readFileSync(file, 'utf8') + "test('zero', () => expect(cap({ capMs: 0 })).toBe(0));\n");
+    const after = await run();
+    expect(after.entries.find((e) => e.mutant.mutator === 'NullishToOr')?.status).toBe('Killed');
+  });
+
   test('the numeric plugin detects a wrong tax constant and rounding method', async () => {
     const root = project({
       'src/a.ts': 'export function tax(n: number) { return Math.floor(n * 0.1); }\n',
@@ -128,6 +144,12 @@ export default defineIgnorer({
 });
 
 describe('loadPlugins', () => {
+  test('changing the nullish default filter invalidates cached results', async () => {
+    const all = await loadPlugins(tmpRoot, [nullishMutations({ logicalOr: true })]);
+    const filtered = await loadPlugins(tmpRoot, [nullishMutations({ logicalOr: true, skipFalsyDefaults: true })]);
+    expect(filtered.fingerprint).not.toBe(all.fingerprint);
+  });
+
   test('numeric constants captured in a plugin factory invalidate its fingerprint', async () => {
     const first = await loadPlugins(tmpRoot, [numericMutations({ constants: [{ from: 0.1, to: [0.08] }] })]);
     const next = await loadPlugins(tmpRoot, [numericMutations({ constants: [{ from: 0.1, to: [0.05] }] })]);
