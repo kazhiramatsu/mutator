@@ -1,9 +1,38 @@
 // Emission: wraps placed nodes in mutant switches with coverage and weak-mutation probes.
 import type MagicString from 'magic-string';
-import { type Frame, type Node, isDirective, outermost } from './ast.ts';
+import { type Frame, type Node, isDirective, isFunction, outermost, walk } from './ast.ts';
 import type { Placement } from './placement.ts';
 import { RUNTIME_ACTIVE, RUNTIME_COLLECT, RUNTIME_COV, RUNTIME_HIT, RUNTIME_WEAK } from './runtime.ts';
 import type { Mutant } from './types.ts';
+
+/**
+ * A mutant in the helper runs once, even when its result stalls a loop. Count
+ * nonpositive updates toward that mutant's hit limit. A smaller positive step
+ * can legitimately require many more iterations than the original.
+ */
+export function emitStepGuards(s: MagicString, source: string, helpers: ReadonlyMap<Node, Node>, mutants: readonly Mutant[]): void {
+  const guards = new Map<Node, string[]>();
+  const byScope = new Map<number, string[]>();
+  for (const [fn, step] of helpers) {
+    const active: string[] = [];
+    guards.set(step, active);
+    // A callback computing the step has its own scope. Helpers are disjoint
+    // module-level functions, so each scope contributes to at most one guard.
+    walk(fn, ({ node }) => {
+      if (isFunction(node)) byScope.set(node.start, active);
+    });
+  }
+  for (const m of mutants) {
+    if (!m.ignored) byScope.get(m.scope.range.start)?.push(`${RUNTIME_ACTIVE} === ${JSON.stringify(m.key)}`);
+  }
+  for (const [step, active] of guards) {
+    if (!active.length) continue;
+    // The update is exactly `x += step` and step is a const identifier. A comma
+    // expression here also runs on continue, without evaluating the helper twice.
+    const name = source.slice(step.start, step.end);
+    s.prependLeft(step.end, `, typeof ${name} === "number" && ${name} <= 0 && (${active.join(' || ')}) && ${RUNTIME_HIT}()`);
+  }
+}
 
 export function emitPlacement(s: MagicString, source: string, { frame, kind, mutants }: Placement, placements: ReadonlyMap<Node, Placement>, indexOf: ReadonlyMap<string, number>, weakProbes: boolean): void {
   const node = frame.node;

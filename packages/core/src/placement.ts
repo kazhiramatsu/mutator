@@ -1,5 +1,5 @@
 // Placement rules: where a mutant switch can wrap code without changing its meaning.
-import { type Frame, type Node, isFunction, isSuperCall, isSuperConstructor, outermost, walk } from './ast.ts';
+import { type Frame, type Node, bindingNames, isFunction, isSuperCall, isSuperConstructor, outermost, walk } from './ast.ts';
 import type { Mutant } from './types.ts';
 
 type PlacementKind = 'expression' | 'statement' | 'body';
@@ -158,23 +158,4 @@ function redeclaresFunction(body: Node): boolean {
     }
   });
   return found;
-}
-
-/** The names a binding pattern declares; default values (`[x = g]`) and computed keys are not bindings. */
-function bindingNames(pattern: Node | null): string[] {
-  if (!pattern) return [];
-  switch (pattern.type) {
-    case 'Identifier':
-      return [pattern.name];
-    case 'ArrayPattern':
-      return pattern.elements.flatMap(bindingNames);
-    case 'ObjectPattern':
-      return pattern.properties.flatMap((p: Node) => bindingNames(p.type === 'RestElement' ? p : p.value));
-    case 'RestElement':
-      return bindingNames(pattern.argument);
-    case 'AssignmentPattern':
-      return bindingNames(pattern.left);
-    default:
-      return [];
-  }
 }

@@ -18,9 +18,9 @@ import { namedTsconfig } from './typecheck.ts';
 // no cached coverage), or when cached verdicts may be wrong (0.0.8: static mutants ran
 // without the tests that reached them while running; 0.0.15: verdicts ignored the files and
 // environment variables tests read; 0.0.16: MissingAwait and RegexFlag on by default;
-// 0.0.17: Vitest could attribute errors from a previous run), so old
-// snapshots are not reused.
-export const SNAPSHOT_VERSION = '0.0.17';
+// 0.0.17: Vitest could attribute errors from a previous run; 0.0.18: a type check
+// could include another file's mutant), so old snapshots are not reused.
+export const SNAPSHOT_VERSION = '0.0.18';
 
 export const ENV_FILES = ['package.json', 'pnpm-lock.yaml', 'package-lock.json', 'yarn.lock', 'bun.lock', 'bun.lockb', 'tsconfig.json', 'pnpm-workspace.yaml'];
 

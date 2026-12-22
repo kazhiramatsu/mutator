@@ -9,6 +9,7 @@ export { MTE_VERSION, type MteReport, formatHtml, formatMutationTestingJson } fr
 export { ConfigError, type MutatorConfig, type Reporter, type Thresholds, defineConfig, loadConfig } from './config.ts';
 export { defineIgnorer, defineMutator, definePlugin } from '@mizchi/mutator-core';
 export { type NumericMutationOptions, numericMutations } from '@mizchi/mutator-core';
+export { type NullishMutationOptions, nullishMutations } from '@mizchi/mutator-core';
 export type { AstNode, MutantIgnorer, MutationSpec, MutatorDefinition, MutatorPlugin, MutatorVisitContext } from '@mizchi/mutator-core';
 export { type LoadedPlugins, type PluginSpec, loadPlugins } from './plugins.ts';
 export type { DetectionRegression, SelectionReason, TestChanges } from './test-impact.ts';

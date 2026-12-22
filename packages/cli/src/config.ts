@@ -56,7 +56,7 @@ export interface MutatorConfig {
   weakMutation?: boolean;
   /** Skip coarse mutants that have a finer mutant inside them (`solitary`; default false). */
   skipSubsumed?: boolean;
-  /** Skip mutants that likely hang a loop (`loop-advance`, `loop-body`; default false). */
+  /** Skip mutants that likely hang a loop (`loop-advance`, `loop-body`, `loop-step`). Off by default. */
   skipHangs?: boolean;
   /** Relational operators get the subsumption-minimal set (`<` -> `<=`, `!=`, `false`; default false). */
   minimalRelational?: boolean;
@@ -145,7 +145,7 @@ const properties = {
   typecheckTsconfig: { description: 'The tsconfig mutants are type-checked with, relative to the root (default tsconfig.json).', type: 'string' },
   weakMutation: { description: 'Decide covered mutants that no test reaches with a different value as Survived without running them (default true).', type: 'boolean' },
   minimalRelational: { description: 'Mutate relational operators with the subsumption-minimal set (< -> <=, !=, false) and skip replacements a .length / indexOf lower bound proves equivalent (default false).', type: 'boolean' },
-  skipHangs: { description: 'Skip mutants that likely hang a loop: reversing a for update, emptying the body a loop advances in (default false).', type: 'boolean' },
+  skipHangs: { description: 'Skip mutants that reverse a for update, empty a loop body that advances the loop, or make a forward loop step nonpositive (default false).', type: 'boolean' },
   skipSubsumed: { description: 'Skip coarse mutants (statement, block, literal and body removals) that have a finer mutant inside them (default false).', type: 'boolean' },
   plugins: strings('Plugin modules (relative paths or package names) providing custom mutators.'),
   excludedMutators: strings('Mutators to skip, built-in or custom, by name.'),

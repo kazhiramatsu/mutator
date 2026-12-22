@@ -87,6 +87,26 @@ export default defineIgnorer({
 
 Plugins may export `ignorers` next to `mutators`. Disable comments take precedence over ignorers, and ignorers over arid suppression.
 
+To check whether tests exercise explicit overrides, save this plugin as `mutators/defaults.ts` and pass `--plugin ./mutators/defaults.ts`.
+
+```ts
+import { nullishMutations } from '@mizchi/mutator';
+
+export default nullishMutations({
+  logicalOr: true,
+  alwaysFallback: true,
+});
+```
+
+Each option adds one rule for `??` expressions. For `options.capMs ?? 5000`, the following tests distinguish the two edits.
+
+| Option | Mutator | Replacement | Example that kills it |
+| --- | --- | --- | --- |
+| `logicalOr` | `NullishToOr` | `options.capMs \|\| 5000` | Expect `0` when the caller passes `0`. |
+| `alwaysFallback` | `AlwaysFallback` | `5000` | Expect `10` when the caller passes `10`. |
+
+Both rules are off by default. The built-in `LogicalOperator` still tries `&&`. If each option has only one possible falsy value, set `skipFalsyDefaults: true` to omit `NullishToOr` edits for literal defaults of `0`, `0n`, `false` and `''`. Leave it off for mixed types or when `NaN` or signed zero matters.
+
 For optional numeric fault models, create a plugin module:
 
 ```ts

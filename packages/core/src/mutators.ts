@@ -18,11 +18,12 @@ export interface MutatorContext {
   slice(node: Node | Range): string;
   /** Relational operators get the subsumption-minimal set (see relational.ts). */
   minimalRelational?: boolean;
-  /** Skip mutants that likely hang a loop (`loop-advance`, `loop-body`). */
+  /** Skip mutants that likely hang a loop. */
   skipHangs?: boolean;
+  loopStepHelpers?: ReadonlyMap<Node, Node>;
 }
 
-const likelyHang = (candidate: Candidate, rule: 'loop-advance' | 'loop-body'): Candidate => ({ ...candidate, skip: { rule, category: 'timeout', heuristic: true } });
+const likelyHang = (candidate: Candidate, rule: 'loop-advance' | 'loop-body' | 'loop-step'): Candidate => ({ ...candidate, skip: { rule, category: 'timeout', heuristic: true } });
 
 /** Whether `frame` lies in the update of a `for` header (at any depth, but not inside a function there). */
 function inLoopUpdate(frame: Frame): boolean {
@@ -581,16 +582,15 @@ const fnValue: Mutator = (frame, ctx) => {
   const body: Node = node.body;
   const anchor: Frame = { node: body, parent: frame, key: 'body', index: undefined };
   const range = { start: body.start, end: body.end };
-  if (body.type === 'BlockStatement') {
-    const only = body.body.length === 1 && body.body[0].type === 'ReturnStatement' ? (body.body[0].argument as Node | null) : undefined;
-    return (
-      values
-        // `{ return undefined; }` behaves like BlockStatement's `{}`.
-        .filter((v) => v !== 'undefined' && !(only && sameValue(only, v, ctx)))
-        .map((v) => ({ mutator: 'FnValue', range, replacement: `{ return ${v}; }`, anchor }))
-    );
-  }
-  return values.filter((v) => !sameValue(body, v, ctx)).map((v) => ({ mutator: 'FnValue', range, replacement: v, anchor }));
+  const block = body.type === 'BlockStatement';
+  const original = !block ? body : body.body.length === 1 && body.body[0].type === 'ReturnStatement' ? body.body[0].argument : undefined;
+  return values
+    // `{ return undefined; }` behaves like BlockStatement's `{}`.
+    .filter((v) => !(block && v === 'undefined') && !(original && sameValue(original, v, ctx)))
+    .map((v) => {
+      const candidate: Candidate = { mutator: 'FnValue', range, replacement: block ? `{ return ${v}; }` : v, anchor };
+      return (v === '0' || v === '-1') && ctx.loopStepHelpers?.has(node) ? likelyHang(candidate, 'loop-step') : candidate;
+    });
 };
 
 // ---- MissingAwait (opt-in): `await p` -> `p` ----

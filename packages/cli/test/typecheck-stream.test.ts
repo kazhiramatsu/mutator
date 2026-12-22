@@ -5,7 +5,9 @@ import { fileURLToPath } from 'node:url';
 import type { Mutant } from '@mizchi/mutator-core';
 import type { TypecheckBatch } from '@mizchi/mutator-typecheck';
 import { afterEach, describe, expect, test } from 'vitest';
+import type { CliSnapshot } from '../src/coverage-cache.ts';
 import { runMutation } from '../src/run.ts';
+import { readSnapshot, writeSnapshot } from '../src/snapshot.ts';
 import { streamTypecheck } from '../src/typecheck.ts';
 
 const tmpRoot = fileURLToPath(new URL('../../../.tmp', import.meta.url));
@@ -153,6 +155,24 @@ describe('a cold run type-checks alongside mutant execution', { timeout: 120_000
       expect(uncovered.find((e) => e.mutant.original === '"pos"')?.status).toBe('CompileError');
       expect(uncovered.some((e) => e.status === 'NoCoverage')).toBe(true);
     }
+  });
+
+  test('a pre-isolation snapshot cannot hide an uncovered mutant behind another file’s error', async () => {
+    const root = project();
+    const snapshotPath = join(root, '.mutator/old.json');
+    writeFileSync(join(root, 'src/b.ts'), 'export function unused(x: number) { return x * 2; }\n');
+    const options = { root, snapshotPath, concurrency: 1 };
+    const first = await runMutation(options);
+    const key = first.entries.find((e) => e.mutant.original === 'x * 2')!.mutant.key;
+    // Keep all input fingerprints valid, as when upgrading the CLI outside the project.
+    const old = readSnapshot(snapshotPath, root) as CliSnapshot;
+    old.toolVersion = '0.0.17';
+    old.typecheck!.results[key]!.error = "2365 Operator '+' cannot be applied to types 'void' and 'number'.";
+    old.results.find((r) => r.key === key)!.status = 'CompileError';
+    writeSnapshot(snapshotPath, old, root);
+
+    const again = await runMutation(options);
+    expect(again.entries.find((e) => e.mutant.key === key)?.status).toBe('NoCoverage');
   });
 
   test('an unchanged rerun counts cached CompileErrors as decided, not as mutants to run', async () => {
