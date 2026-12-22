@@ -1,3 +1,4 @@
+import vm from 'node:vm';
 import { describe, expect, test } from 'vitest';
 import { applyMutant, instrument, nullishMutations, type NullishMutationOptions } from '../src/index.ts';
 import { parseSource } from '../src/parse.ts';
@@ -16,6 +17,20 @@ describe('opt-in nullish mutations', () => {
     expect(custom(source, { logicalOr: true })).toMatchObject([{ mutator: 'NullishToOr', replacement: '(options.capMs || 5000)' }]);
     expect(custom(source, { alwaysFallback: true })).toMatchObject([{ mutator: 'AlwaysFallback', replacement: '(5000)' }]);
     expect(custom('const a = b || c && d;')).toEqual([]);
+  });
+
+  test('distinguishes falsy overrides from an ignored override at runtime', () => {
+    const src = `function read(value) { return value ?? 'default'; }
+      [read(0), read(false), read(''), read('chosen'), read(null), read(undefined)];`;
+    const { code, mutants } = instrument('defaults.js', src, { mutators: nullishMutations(both).mutators ?? [] });
+    const run = (name: string | null) => {
+      const active = name && mutants.find((m) => m.mutator === name)!.key;
+      const context = vm.createContext({ __mutator__: { active, collect: false, hits: 0, hitLimit: 100 } });
+      return vm.runInContext(code, context);
+    };
+    expect(run(null)).toEqual([0, false, '', 'chosen', 'default', 'default']);
+    expect(run('NullishToOr')).toEqual(['default', 'default', 'default', 'chosen', 'default', 'default']);
+    expect(run('AlwaysFallback')).toEqual(Array(6).fill('default'));
   });
 
   test('keeps chained defaults grouped in standalone mutants and instrumented code', () => {
