@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { Mutant } from '@mizchi/mutator-core';
-import { formatAnnotations, formatSummary, NO_COVERAGE_MESSAGE } from '../src/report.ts';
+import { changeLine, formatAnnotations, formatSummary, NO_COVERAGE_MESSAGE } from '../src/report.ts';
 import type { Report, ReportEntry } from '../src/run.ts';
 
 const entry = (i: number, status: ReportEntry['status']): ReportEntry => ({
@@ -42,6 +42,17 @@ describe('formatSummary', () => {
     expect(text).toMatch(
       /\nnot detected - tests run it, but none fails:\n  src\/a\.ts:3:1 .*\n\nnot infected - tests run it, but never with a value it changes:\n  src\/a\.ts:2:1 .*\n\nnot reached - no test runs it:\n  src\/a\.ts:1:1 /,
     );
+  });
+
+  test('every listed mutant ends with its key, for mutator accept and --only', () => {
+    const entries = [entry(0, 'NoCoverage'), { ...entry(1, 'Survived'), reason: 'notInfected' as const }, entry(2, 'Survived')];
+    const report: Report = { entries, executed: 1, dryRunFiles: [], scope: 'all', score: 0, durationMs: 1, notRun: { sampled: 0, budget: 0 } };
+    const listed = formatSummary(report, '/p').split('\n').filter((l) => l.startsWith('  src/'));
+    expect(listed).toEqual([
+      '  src/a.ts:3:1  Survived   a + b -> a - b  k2',
+      '  src/a.ts:2:1  Survived   a + b -> a - b  k1',
+      '  src/a.ts:1:1  NoCoverage a + b -> a - b  k0',
+    ]);
   });
 
   test('warns about changed test files the runner did not collect', () => {
@@ -154,6 +165,35 @@ describe('child processes', () => {
 
   test('annotations say a child process may reach the mutant', () => {
     expect(formatAnnotations(report, '/p')).toMatch(/line=2,.*possibly reached in a child process/);
+  });
+});
+
+describe('changeLine', () => {
+  const words = 'alpha || bravo || charlie || delta || echo || foxtrot || golf';
+
+  test('prints short sides in full, on one line', () => {
+    expect(changeLine({ original: 'a &&\n    b', replacement: '(a || b)' })).toBe('a && b -> (a || b)');
+    expect(changeLine({ original: 'log();', replacement: '' })).toBe('log(); -> ');
+  });
+
+  test('cuts a long side at its end when the difference is near the start', () => {
+    expect(changeLine({ original: `x < 1 || ${words}`, replacement: `x <= 1 || ${words}` })).toBe(
+      'x < 1 || alpha || bravo || charlie || delta || echo || foxt… -> x <= 1 || alpha || bravo || charlie || delta || echo || fox…',
+    );
+    expect(changeLine({ original: `${words} || hotel`, replacement: 'true' })).toBe('alpha || bravo || charlie || delta || echo || foxtrot || go… -> true');
+  });
+
+  test('starts a long side shortly before a later difference', () => {
+    expect(changeLine({ original: `${words} || n > 0`, replacement: `${words} || n >= 0` })).toBe('…xtrot || golf || n > 0 -> …xtrot || golf || n >= 0');
+    const rest = 'and a tail that is itself too long for the line';
+    expect(changeLine({ original: `${words} || n > 0 ${rest}`, replacement: `${words} || n >= 0 ${rest}` })).toBe(
+      '…xtrot || golf || n > 0 and a tail that is itself too long … -> …xtrot || golf || n >= 0 and a tail that is itself too long…',
+    );
+  });
+
+  test('the parentheses LogicalOperator adds in front are not the difference', () => {
+    expect(changeLine({ original: `${words} || hotel`, replacement: `((${words}) && hotel)` })).toBe('…o || foxtrot || golf || hotel -> …o || foxtrot || golf) && hotel)');
+    expect(changeLine({ original: `(${words}) && hotel`, replacement: `((${words}) || hotel)` })).toBe('…|| foxtrot || golf) && hotel -> …|| foxtrot || golf) || hotel)');
   });
 });
 
