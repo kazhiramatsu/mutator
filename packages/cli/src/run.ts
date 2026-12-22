@@ -460,7 +460,7 @@ export async function runMutation(options: RunOptions): Promise<Report> {
         if (focus) e.focus = focus;
       }
     }
-    const { regressions, history } = reviewDetections(comparison?.results ?? [], report, priorDetections);
+    const { regressions, history } = reviewDetections(comparison?.results ?? [], report, priorDetections, comparison !== reusable);
     if (diffFiles || regressions.length || history.pendingRechecks || comparison?.testReview) {
       snapshot.testReview = {
         selection: diffFiles ? selectionReasons : comparison?.testReview?.selection ?? [],

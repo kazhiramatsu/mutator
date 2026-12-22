@@ -5,6 +5,12 @@ export interface RunClockOptions {
   timeoutMs: number;
   /** Budget between two progress signals. */
   stallMs: number | undefined;
+  /**
+   * Sideband check called when the stall timer fires: milliseconds elapsed since the worker last
+   * started or finished a test, or undefined if none was recorded. Handles runs where Vitest's
+   * IPC progress reports sit behind a large earlier message during synchronous tests.
+   */
+  lastProgressAgeMs?: (() => number | undefined) | undefined;
   /** Whether the mutant can run while test files load; loading then counts against the budgets. */
   countLoading: boolean;
   /** Number of test files in the run. */
@@ -40,8 +46,23 @@ export class RunClock {
   /** A test started or finished. */
   progress(): void {
     if (this.options.stallMs === undefined || this.runningSince === undefined) return;
+    this.armStall(this.options.stallMs);
+  }
+
+  private armStall(delayMs: number): void {
     clearTimeout(this.stall);
-    this.stall = setTimeout(this.expire, this.options.stallMs);
+    this.stall = setTimeout(() => this.checkStall(), delayMs);
+  }
+
+  private checkStall(): void {
+    const stallMs = this.options.stallMs;
+    if (stallMs === undefined || this.runningSince === undefined) return;
+    const age = this.options.lastProgressAgeMs?.();
+    if (age !== undefined && age < stallMs) {
+      this.armStall(Math.max(1, Math.ceil(stallMs - Math.max(0, age))));
+      return;
+    }
+    this.expire();
   }
 
   /** A test file was imported: its tests run next. */

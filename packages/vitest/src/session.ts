@@ -24,6 +24,7 @@ import {
 import type { TestCase, TestModule, TestProject, TestRunResult, Vitest } from 'vitest/node';
 import type { Plugin } from 'vitest/config';
 import { WORKERS_POOL, guardWorkersPool } from './pool-guard.ts';
+import { HeartbeatStore } from './heartbeat.ts';
 import { INSTRUMENT_PLUGIN, MutantRegistry, type PluginOptions, mutatorPlugin } from './plugin.ts';
 import type {} from './provided.ts';
 import { RunClock } from './run-clock.ts';
@@ -116,6 +117,7 @@ class FailureWatch {
 
 export async function createSession(options: SessionOptions): Promise<Session> {
   const registry = new MutantRegistry();
+  const heartbeats = new HeartbeatStore();
   // Each instance gets its own watch so a closed instance cannot report into the next run.
   let { vitest, watch } = await start(options, registry);
   const locations = new Map<string, TestLocation>();
@@ -128,9 +130,16 @@ export async function createSession(options: SessionOptions): Promise<Session> {
   const idOf = (test: TestCase) => byTask.get(test.id) ?? testId(options.root, test, vitest.projects.length > 1);
 
   const sessionEarlyExit = options.earlyExit !== false;
-  const run = async (active: string | null, hitLimit: number, specs: Parameters<Vitest['runTestSpecifications']>[0], earlyExit = sessionEarlyExit) => {
-    vitest.provide('mutator', { active, hitLimit, earlyExit });
-    for (const project of vitest.projects) project.provide('mutator', { active, hitLimit, earlyExit });
+  const run = async (
+    active: string | null,
+    hitLimit: number,
+    specs: Parameters<Vitest['runTestSpecifications']>[0],
+    earlyExit = sessionEarlyExit,
+    heartbeat?: string,
+  ) => {
+    const context = { active, hitLimit, earlyExit, ...(heartbeat ? { heartbeat } : {}) };
+    vitest.provide('mutator', context);
+    for (const project of vitest.projects) project.provide('mutator', context);
     return vitest.runTestSpecifications(specs);
   };
 
@@ -204,25 +213,45 @@ export async function createSession(options: SessionOptions): Promise<Session> {
       );
       const previousModules = new Map(specs.map((spec) => [spec.taskId, spec.testModule]));
       const started = performance.now();
-      const clock = new RunClock({ timeoutMs, stallMs, countLoading: isStatic, files: specs.length });
+      const heartbeat = stallMs !== undefined ? heartbeats.allocate() : undefined;
+      const clock = new RunClock({
+        timeoutMs,
+        stallMs,
+        lastProgressAgeMs: heartbeat ? () => heartbeats.ageMs(heartbeat) : undefined,
+        countLoading: isStatic,
+        files: specs.length,
+      });
       const current = vitest;
       const currentWatch = watch;
       currentWatch.arm(earlyExit ? () => void current.cancelCurrentRun('test-failure') : () => {}, clock);
-      const outcome = await Promise.race([run(key, hitLimit, specs, earlyExit), clock.expired]).finally(() => clock.stop());
+      let outcome: Awaited<ReturnType<typeof run>> | 'timeout';
+      try {
+        outcome = await Promise.race([run(key, hitLimit, specs, earlyExit, heartbeat), clock.expired]).finally(() => clock.stop());
+      } catch (error) {
+        currentWatch.disarm();
+        if (heartbeat) heartbeats.remove(heartbeat);
+        throw error;
+      }
       const { failed: observed, started: startedModules } = currentWatch.disarm();
       const durationMs = performance.now() - started;
       if (outcome === 'timeout') {
         // A worker may be stuck in a synchronous loop; start over with a fresh instance.
         await closeQuietly(vitest);
+        if (heartbeat) heartbeats.remove(heartbeat);
         ({ vitest, watch } = await start(options, registry));
         await vitest.globTestSpecifications();
         return { status: 'Timeout', timeoutCause: 'time', killedBy: [], durationMs };
       }
+      if (heartbeat) heartbeats.remove(heartbeat);
       return { ...classifyRun(report(outcome, options.root, previousModules, startedModules, testIds, observed, idOf, wholeFile && !isStatic)), durationMs };
     },
 
     async close() {
-      await closeQuietly(vitest);
+      try {
+        await closeQuietly(vitest);
+      } finally {
+        heartbeats.close();
+      }
     },
   };
 }

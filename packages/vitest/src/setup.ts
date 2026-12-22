@@ -225,6 +225,35 @@ if (ns.collect) {
   trackEnvironment();
 }
 
+// Vitest runs synchronous tests back to back without returning to the event loop. A report
+// larger than the socket accepts at once (such as skipped tests in a large file) then stalls
+// every later IPC report until the file ends. Write a monotonic timestamp directly to the
+// session's heartbeat file on a short throttle so the main process can tell progress from a
+// hang without yielding to the event loop or letting leftover timers fire between tests.
+const HEARTBEAT_INTERVAL_NS = 100_000_000n;
+const heartbeatPath = config.heartbeat;
+const heartbeatFs = heartbeatPath && globalThis.navigator?.userAgent !== 'Cloudflare-Workers'
+  ? (process.getBuiltinModule?.('node:fs') as { appendFileSync?: typeof import('node:fs').appendFileSync } | undefined)
+  : undefined;
+const appendHeartbeat = heartbeatFs?.appendFileSync;
+// Captured before any test file can install fake timers.
+const realHrtime = typeof process !== 'undefined' && typeof process.hrtime?.bigint === 'function'
+  ? process.hrtime.bigint.bind(process.hrtime)
+  : undefined;
+let lastHeartbeatNs = 0n;
+
+function beat(): void {
+  if (!heartbeatPath || !appendHeartbeat || !realHrtime) return;
+  const nowNs = realHrtime();
+  if (lastHeartbeatNs !== 0n && nowNs - lastHeartbeatNs < HEARTBEAT_INTERVAL_NS) return;
+  lastHeartbeatNs = nowNs;
+  try {
+    appendHeartbeat(heartbeatPath, `${nowNs}\n`);
+  } catch {
+    // A cancelled or timed-out run may already have removed the file; never fail the test.
+  }
+}
+
 // Once a test fails under an active mutant it is killed: skip the rest of this
 // file inside the worker (the main process can only cancel between files).
 let killed = false;
@@ -237,6 +266,7 @@ let running = 0;
 
 beforeEach(({ task, skip, onTestFailed }) => {
   if (killed) skip();
+  beat();
   if (task.concurrent) running++;
   ns.testId = task.concurrent ? CONCURRENT : task.id;
   if (config.active !== null && config.earlyExit) {
@@ -247,6 +277,7 @@ beforeEach(({ task, skip, onTestFailed }) => {
 });
 
 afterEach(({ task }) => {
+  beat();
   if (task.concurrent) {
     if (--running === 0) ns.testId = null;
     return;

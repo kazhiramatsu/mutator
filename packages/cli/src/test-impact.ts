@@ -102,8 +102,11 @@ export function reviewTestChanges(before: readonly TestInfo[], after: readonly T
   };
 }
 
-/** A renamed or edited function is not evidence that a test became weaker. */
-export function reviewDetections(previous: readonly MutantResult[], entries: readonly ReportEntry[], history: readonly PriorDetection[] = []) {
+/**
+ * A renamed or edited function is not evidence that a test became weaker. `replaced`: the previous
+ * verdicts are not carried over, so what was detected is kept for every mutant this run leaves pending.
+ */
+export function reviewDetections(previous: readonly MutantResult[], entries: readonly ReportEntry[], history: readonly PriorDetection[] = [], replaced = false) {
   const before = new Map(previous.map((r) => [r.key, r]));
   const known = new Map(history.map((r) => [r.key, r]));
   const regressions: DetectionRegression[] = [];
@@ -113,7 +116,7 @@ export function reviewDetections(previous: readonly MutantResult[], entries: rea
     if (e.status !== 'Pending' && !isUndetected(e.status)) continue;
     const old = before.get(e.mutant.key);
     const existing = known.get(e.mutant.key);
-    if (e.status === 'Pending' && !e.focus && !existing) continue;
+    if (e.status === 'Pending' && !e.focus && !existing && !replaced) continue;
     const prior = old?.status === 'Killed' && old.scopeHash === e.mutant.scope.hash && old.file === e.mutant.file
       ? { previousKillers: [...killingTests(old)], previousFiles: old.attribution?.files }
       : existing?.scopeHash === e.mutant.scope.hash ? existing : undefined;
