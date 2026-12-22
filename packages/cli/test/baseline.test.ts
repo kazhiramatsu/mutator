@@ -52,6 +52,15 @@ describe('formatBaselineFailure', () => {
     expect(text).not.toContain('/app/');
   });
 
+  test('leaves a root name inside a longer path alone in both the heading and the cause', () => {
+    const id = 'failed /backup/work/app/config.json';
+    const text = formatBaselineFailure({
+      failed: [id],
+      failures: new Map([[id, `Error: ${id}\nCaused by: invalid /backup/work/app/other.json`]]),
+    }, '/work/app');
+    expect(text).toContain('failed /backup/work/app/config.json\n    Caused by: invalid /backup/work/app/other.json');
+  });
+
   test('bounds the number of failures and the size of each message', () => {
     const failed = Array.from({ length: 30 }, (_, i) => `t#${i}`);
     const long = `Error: ${'x'.repeat(2000)}\n${Array.from({ length: 20 }, (_, i) => `    at frame${i}`).join('\n')}`;

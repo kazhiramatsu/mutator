@@ -8,6 +8,7 @@ test('baseline errors include nested and serialized causes and stop at cycles', 
   const message = describeError(outer);
   expect(message).toContain('Error: worker failed\nCaused by: TypeError: invalid config');
   expect(message.match(/worker failed/g)).toHaveLength(1);
+  expect(describeError(new Error('startup failed', { cause: Object.create(null) }))).toContain('Error: startup failed');
   expect(describeError({ message: 'pool failed', cause: new Error('worker failed', { cause: 'config missing' }) }))
     .toBe('pool failed\nCaused by: Error: worker failed\nCaused by: config missing');
 });

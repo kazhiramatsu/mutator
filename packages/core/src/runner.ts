@@ -128,7 +128,10 @@ export function emptyDryRun(): DryRunResult {
 function errorMessage(error: unknown): string {
   if (typeof error !== 'object' || error === null) return String(error);
   const { message, name } = error as { message?: unknown; name?: unknown };
-  if (typeof message !== 'string') return String(error);
+  if (typeof message !== 'string') {
+    // A serialized cause can have no prototype or string conversion.
+    try { return String(error); } catch { return 'Unknown error'; }
+  }
   return typeof name === 'string' && name && !message.startsWith(name) ? `${name}: ${message}` : message;
 }
 
