@@ -1,6 +1,17 @@
 # Changelog
 
 
+## 0.5.13 - 2026-12-23
+
+### Added
+
+- **cli:** Expose a versioned test selection report and Node API ([#124](https://github.com/mizchi/mutator/pull/124))
+
+### Fixed
+
+- **core:** Keep named test failures, whole-file detections and module load errors distinct through sharding and cache reuse.
+- **bench:** Keep the input report stable during replay, reject incomplete runs and include selection costs for empty plans.
+
 ## 0.5.12 - 2026-12-22
 
 ### Fixed

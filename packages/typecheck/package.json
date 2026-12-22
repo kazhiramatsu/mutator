@@ -1,6 +1,6 @@
 {
   "name": "@mizchi/mutator-typecheck",
-  "version": "0.5.12",
+  "version": "0.5.13",
   "type": "module",
   "description": "Type-check mutants with the project's TypeScript (6 via the compiler API, 7 via the native API), or tsrs without it",
   "keywords": [

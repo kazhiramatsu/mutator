@@ -1,6 +1,6 @@
 # Mutation evidence for polyproctor
 
-**Status** · Opt-in on Node.js 24+. The versioned report and Node API are unreleased. The exact-edit comparison below runs only in the benchmark.
+**Status** · Opt-in on Node.js 24+. The versioned report and Node API ship in mutator 0.5.13. The exact-edit comparison below runs only in the benchmark.
 
 ## Tracking issues
 
@@ -46,7 +46,7 @@ The [schema](../packages/cli/schema/selection.schema.json) and [producer](../pac
 
 **Freshness**. `since` is a requested Git ref. Mutator normally diffs against its merge base with HEAD. Neither identifies when each cached result was measured. A warm snapshot can mix reused results and partial runs. Generate a fresh report for each edit and pass it only after successful generation. Never restore a selection report under a branch-only cache key. An explicit file can currently be stale without detection.
 
-**CI**. Polyproctor's [mutation job](https://github.com/mizchi/polyproctor/blob/78bbdb27625a34e4ef064ee1d7f053bbd33083a4/.github/workflows/ci.yml) runs mutator 0.5.12 with a 900-second budget. It measures the current change. Waiting for that job before starting ordinary tests would put the measurement on the critical path. For a trial, restore a compatible prior snapshot in the test job, run selection once, then run ppr. Record a missing or incompatible cache as a separate result. Use the ordinary plan when optional generation is unavailable and surface the diagnostic. Keep the mutation job independent.
+**CI**. Polyproctor's [mutation job](https://github.com/mizchi/polyproctor/blob/78bbdb27625a34e4ef064ee1d7f053bbd33083a4/.github/workflows/ci.yml) used mutator 0.5.12 with a 900-second budget during the experiment. It measures the current change. Waiting for that job before starting ordinary tests would put the measurement on the critical path. For a trial, restore a compatible prior snapshot in the test job, run selection once, then run ppr. Record a missing or incompatible cache as a separate result. Use the ordinary plan when optional generation is unavailable and surface the diagnostic. Keep the mutation job independent.
 
 ## Evidence
 
