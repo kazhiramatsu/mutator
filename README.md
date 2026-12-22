@@ -44,6 +44,7 @@ The Action tests the diff against the PR base commit and caches `.mutator/`. Wit
 | Configure source globs, plugins or type checking | [Configuration](docs/configuration.md) |
 | Set up Vitest, Vite+, Jest, Bun, or Playwright | [Test runners](docs/runners.md) |
 | Read reports, set quality gates or use the agent skills | [Reports and quality gates](docs/reports.md) |
+| Prioritize tests with polyproctor or another scheduler | [Selection JSON and Node API](docs/reports.md#test-schedulers-and-polyproctor) |
 | Compare with StrykerJS or reproduce the benchmarks | [Comparison](docs/comparison.md) and [benchmark results](docs/benchmark.md) |
 
 ### Vite+ (vite-plus)

@@ -1,5 +1,5 @@
 export { BaselineError, type Report, type ReportEntry, type RunOptions, runMutation } from './run.ts';
-export { SNAPSHOT_VERSION } from './reuse.ts';
+export { SNAPSHOT_VERSION, SnapshotError } from './reuse.ts';
 export { VERSION } from './version.ts';
 export type { Shard } from './ci-shard.ts';
 export type { MutationProgress } from './progress.ts';
@@ -13,5 +13,6 @@ export { type NullishMutationOptions, nullishMutations } from '@mizchi/mutator-c
 export type { AstNode, MutantIgnorer, MutationSpec, MutatorDefinition, MutatorPlugin, MutatorVisitContext } from '@mizchi/mutator-core';
 export { type LoadedPlugins, type PluginSpec, loadPlugins } from './plugins.ts';
 export type { DetectionRegression, SelectionReason, TestChanges } from './test-impact.ts';
+export { selectTestsSince, type SelectionReport, type TestFileDetection, type Picked as SelectedTest } from './select-tests.ts';
 export { type WorkflowFinding, workflowFindings } from './workflow-findings.ts';
 export type { KillMatrixAnalysis, TestObservation } from './kill-matrix.ts';

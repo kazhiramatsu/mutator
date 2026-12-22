@@ -84,9 +84,46 @@ npx mutator select-tests --since main --format json
 2. other tests that executed those mutants. A changed function the snapshot has no results for, such as a new one, brings the test files importing its file instead;
 3. changed test files, and test files that import a changed helper or fixture, a removed file, or a module that lost a binding. A change to a module containing only re-exports also selects its importers.
 
-`--format files` (default) prints the unique test files in that order, one per line. `--format json` prints the groups, with each test id, its kill and cover counts, and the reason it was picked. The snapshot records only the first test that killed each mutant, because runs stop at the first failure, so group 1 is a subset of the tests that can detect a break there. Test-name filters (`vitest -t`) are not generated, because a test file changed in the diff may hold tests the snapshot has never seen. On a first run it uses static dependencies to select test files. An incompatible existing snapshot still produces a diagnostic so CI can refresh it.
+`--format files` (default) prints each file once. Files with a kill attributed only to the file come immediately after the named killers. `--format json` includes the groups, test ids, kill and cover counts, and reasons. Normal runs stop at the first failure, so they can miss other detectors. Use `--kill-matrix` on the baseline to record all observed killers. An edited test file may contain new tests, so the command emits no test-name filters. Before the first run it uses static dependencies. An incompatible snapshot produces a diagnostic so CI can refresh it.
 
 The standalone [@mizchi/test-impact](../packages/test-impact/README.md) package provides a CLI and a Node API for the same cold selection. It can also select individual tests from recorded Chromium coverage without running mutation testing.
+
+### Test schedulers and polyproctor
+
+Mutator records which test files detected mutations in the functions you edited. [Polyproctor](https://github.com/mizchi/polyproctor) can use those files to break ties in fail-first order. It selects tests from its own coverage and estimates failure probabilities from its own history. A test with no recorded kills can be the only one to catch a new failure.
+
+Use a polyproctor checkout with the experimental `--mutator-selection` flag. For a suite named `js`, run these commands from the suite's working directory, which must also be the mutator project root.
+
+```sh
+# Run once on the baseline. A regular mutator run also works.
+pnpm exec mutator --kill-matrix
+node ../polyproctor/bin/ppr.mjs run
+
+# Regenerate the selection for each edit.
+pnpm exec mutator select-tests --since HEAD --format json > .proctor/mutator.json &&
+  node ../polyproctor/bin/ppr.mjs run --affected --mutator-selection js=.proctor/mutator.json
+```
+
+The CLI and Node API return the same [versioned JSON](../packages/cli/schema/selection.schema.json). Node callers pass the same options as `runMutation`, including any non-default mutation settings. The CLI loads the project's mutator config automatically.
+
+```ts
+import { selectTestsSince } from '@mizchi/mutator'
+
+const selection = await selectTestsSince({ root: '.', since: 'HEAD' })
+const detectors = new Set(selection.detections.map(row => row.file))
+```
+
+| Field in version 1 | Meaning |
+| --- | --- |
+| `schemaVersion` | The number `1`. Ignore additional fields within this version. |
+| `since` | The Git ref requested for this diff. It does not identify the snapshot revision. |
+| `basis` | `snapshot` uses prior observations. `static` means no snapshot was available and both `detections` and `killers` are empty. An incompatible snapshot raises `SnapshotError`. |
+| `detections` | One row per changed `source`, `scopeId` and detecting test `file`. Paths are project-relative. Each mutant counts once per file in `kills`, even if multiple tests or projects detected it. `fullMatrixKills` counts the subset with complete test attribution. |
+| `files`, `killers`, `covering`, `changedTests` | The ranked files and the three groups above. Treat test ids as opaque and reasons as display text. |
+
+Polyproctor reads the detecting files from `detections` and accepts `killers` from older unversioned reports. This works across runners that name their tests differently. Vitest 4.0 can attribute a failure to an entire test file, in which case the file appears in `detections` without inventing an individual killer. The schema ships at `@mizchi/mutator/schema/selection.schema.json`. Consumers can use the report without reading the internal snapshot.
+
+Run [`node bench/polyproctor.ts ../polyproctor/bin/ppr.mjs`](../bench/polyproctor.ts) from this repository to compare ordering with and without learned durations. See the [design and measurements](polyproctor.md#evidence) for the cases where the first failure moves earlier, moves later or stays in place.
 
 ## Candidates that were not made mutants
 
