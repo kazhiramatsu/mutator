@@ -1,10 +1,10 @@
 # mutator
 
-Run mutation tests on changed JavaScript and TypeScript code. Mutator uses per-test coverage and cached verdicts to keep reruns fast. It supports Vitest 5 and Vite+, along with experimental adapters for native ESM Jest 30, Bun 1.4+, and Playwright Test with a Vite dev server.
+Run mutation tests on changed JavaScript and TypeScript code. Mutator uses per-test coverage and cached verdicts to keep reruns fast. It supports Vitest 4.0.18 through 5.x and Vite+, along with experimental adapters for native ESM Jest 30, Bun 1.4+, and Playwright Test with a Vite dev server.
 
 ## Installation
 
-Mutator requires Node.js 24 or later. Add it as a development dependency in a project with Vitest 5 installed.
+Mutator requires Node.js 24 or later. Add it as a development dependency in a project with a [supported test runner](docs/runners.md).
 
 ```sh
 pnpm add -D @mizchi/mutator

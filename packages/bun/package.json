@@ -1,6 +1,6 @@
 {
   "name": "@mizchi/mutator-bun",
-  "version": "0.5.11",
+  "version": "0.5.12",
   "type": "module",
   "description": "Bun test runner adapter for @mizchi/mutator-core (experimental)",
   "keywords": [

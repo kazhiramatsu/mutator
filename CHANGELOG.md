@@ -1,6 +1,16 @@
 # Changelog
 
 
+## 0.5.12 - 2026-12-22
+
+### Fixed
+
+- **vitest:** Instrument Vitest 4 projects and run Workers without Node compatibility
+- **cli:** Show underlying causes of Vitest worker startup failures
+- **vitest:** Invalidate cached verdicts on project, imported and Wrangler config changes
+- **cli:** Preserve unrelated paths and handle causes without a prototype
+- **vitest:** Distinguish plugin instances, newly added configs and file-only kills
+
 ## 0.5.11 - 2026-12-22
 
 ### Added

@@ -40,6 +40,29 @@ describe('partial dry run', { timeout: 60_000 }, () => {
     expect(second.executed).toBe(0);
   });
 
+  test.each(['vitest.config.ts', 'shared.ts'])('changing %s invalidates cached kills', async (config) => {
+    const setup = config === 'vitest.config.ts' ? 'const n = 1;' : "import { n } from './shared.ts';";
+    if (config === 'shared.ts') writeFileSync(join(root, config), 'export const n = 1;');
+    writeFileSync(join(root, 'vitest.config.ts'), `
+      ${setup}
+      export default { test: { projects: [
+        { extends: false, test: { include: ['test/a.test.ts'], provide: { n } } },
+      ] } };
+    `);
+    writeFileSync(join(root, 'src/a.ts'), 'export function add(n: number) { return n + 1; }');
+    writeFileSync(join(root, 'test/a.test.ts'), `
+      import { expect, inject, test } from 'vitest';
+      import { add } from '../src/a.ts';
+      test('positive', () => expect(add(inject('n'))).toBeGreaterThan(0));
+    `);
+    const options = { root, concurrency: 1, typecheck: false } as const;
+    const verdict = (report: Report) => report.entries.find((e) => e.mutant.replacement === 'n - 1')?.status;
+    expect(verdict(await runMutation(options))).toBe('Killed');
+    expect((await runMutation(options)).executed).toBe(0);
+    edit(config, 'n = 1', 'n = 4');
+    expect(verdict(await runMutation(options))).toBe('Survived');
+  });
+
   test('a source edit only re-collects test files that covered the edited function', async () => {
     await runMutation({ root, concurrency: 1 });
     edit('src/a.ts', 'return n * 2;', 'return n + n;');

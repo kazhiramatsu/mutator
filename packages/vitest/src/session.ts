@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, matchesGlob, normalize, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { debuglog } from 'node:util';
@@ -36,6 +36,9 @@ const SETUP_FILE = realpathSync.native(fileURLToPath(new URL(import.meta.url.end
 // Matches the setup file's module id, which Vite writes with forward slashes on every platform.
 const SETUP_ID = new RegExp(`^${SETUP_FILE.replaceAll('\\', '/').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:[?#]|$)`);
 const debug = debuglog('mutator');
+// Project plugins can use the same name. Only trust the transform installed here.
+const SESSION_PLUGIN = Symbol(INSTRUMENT_PLUGIN);
+const isSessionPlugin = (plugin: Plugin) => SESSION_PLUGIN in plugin;
 
 export interface SessionOptions extends PluginOptions {
   root: string;
@@ -125,13 +128,20 @@ export async function createSession(options: SessionOptions): Promise<Session> {
 
     configFiles() {
       const files = new Set<string>();
-      for (const project of vitest.projects) {
-        const configFile = (project.vite.config as { configFile?: string | false }).configFile;
+      // The root config can define inline projects without running any tests itself.
+      for (const project of new Set([vitest.getRootProject(), ...vitest.projects])) {
+        const { configFile, configFileDependencies } = project.vite.config;
         if (configFile) files.add(configFile);
+        for (const file of configFileDependencies) files.add(file);
+        // The Workers pool reads Wrangler bindings after Vite has loaded the config.
+        if (project.config.pool === 'cloudflare-pool') {
+          for (const file of ['wrangler.jsonc', 'wrangler.json', 'wrangler.toml']) files.add(resolve(project.config.root, file));
+        }
         for (const f of project.config.setupFiles) if (f !== SETUP_FILE) files.add(f);
         for (const f of [project.config.globalSetup ?? []].flat()) files.add(f);
       }
-      return [...files].filter((f) => isAbsolute(f) && existsSync(f)).sort();
+      // Keep missing paths so select-tests can detect a newly created Wrangler file.
+      return [...files].filter(isAbsolute).sort();
     },
 
     async testFiles() {
@@ -175,8 +185,11 @@ export async function createSession(options: SessionOptions): Promise<Session> {
         group.taskIds.push(location.taskId);
         byModule.set(groupKey, group);
       }
+      // Vitest 4.0 only accepts line numbers. A line can define multiple tests,
+      // so run the selected files in full until test ID filtering is available.
+      const wholeFile = isStatic || vitest.version.startsWith('4.0.');
       const specs = [...byModule.values()].map(({ project, moduleId, taskIds }) =>
-        project.createSpecification(moduleId, isStatic ? undefined : { testIds: taskIds }),
+        project.createSpecification(moduleId, wholeFile ? undefined : { testIds: taskIds }),
       );
       const previousModules = new Map(specs.map((spec) => [spec.taskId, spec.testModule]));
       const started = performance.now();
@@ -208,7 +221,14 @@ export async function createSession(options: SessionOptions): Promise<Session> {
         await vitest.globTestSpecifications();
         return { status: 'Timeout', timeoutCause: 'time', killedBy: [], durationMs };
       }
-      return { ...classifyRun(report(outcome, options.root, previousModules, startedModules, testIds, observed, idOf)), durationMs };
+      // A test outside the selection may only fail because another test changed
+      // shared state. Credit the file, keeping this kill out of per-test comparisons.
+      const selected = wholeFile && !isStatic ? new Set(testIds) : undefined;
+      const killerId = (test: TestCase) => {
+        const id = idOf(test);
+        return selected && !selected.has(id) ? relative(options.root, test.module.moduleId) : id;
+      };
+      return { ...classifyRun(report(outcome, options.root, previousModules, startedModules, testIds, observed, killerId)), durationMs };
     },
 
     async close() {
@@ -234,7 +254,7 @@ async function start(options: SessionOptions, registry: MutantRegistry): Promise
         return this.resolve(runtime.setup, runtime.importer, { skipSelf: true });
       },
     },
-    mutatorPlugin(registry, options),
+    Object.assign(mutatorPlugin(registry, options), { [SESSION_PLUGIN]: true }),
   ];
   const vitest = await createVitest(
     'test',
@@ -270,8 +290,19 @@ async function start(options: SessionOptions, registry: MutantRegistry): Promise
     // so keep test output visible on stderr instead.
     { stdout: process.stderr },
   );
+  // Vitest 4 creates a separate Vite server for each declared project after the
+  // root server starts. Its projects first become available here, before collection.
+  if (vitest.version.startsWith('4.') && vitest.config.projects?.length) {
+    for (const project of vitest.projects) {
+      // Vitest 4 has already copied setupFiles into its resolver. Include our
+      // setup there too so the adapter and project can have different peers.
+      const { _resolver } = project as unknown as { _resolver?: { options: { inlineFiles: string[] } } };
+      _resolver?.options.inlineFiles.push(SETUP_FILE.replaceAll('\\', '/'), pathToFileURL(SETUP_FILE).href);
+      installProjectPlugins({ plugins: project.vite.config.plugins, environments: project.vite.environments }, plugins);
+    }
+  }
   // A project without the plugins would run the original code: its tests could never kill a mutant.
-  const bare = vitest.projects.filter((project) => Object.values(project.vite.environments).some((env) => !env.plugins.some((plugin) => plugin.name === INSTRUMENT_PLUGIN)));
+  const bare = vitest.projects.filter((project) => Object.values(project.vite.environments).some((env) => !env.plugins.some(isSessionPlugin)));
   if (bare.length > 0) {
     await closeQuietly(vitest);
     throw new RunnerSetupError(`mutator: cannot instrument the Vitest project${bare.length > 1 ? 's' : ''} ${bare.map((project) => `"${project.name}"`).join(', ')}: ${bare.length > 1 ? 'their' : 'its'} Vite server started without mutator's plugins. Projects added at run time (\`injectTestProjects\`) are not supported.`);
@@ -315,19 +346,21 @@ interface ResolvedPlugins {
  */
 function attachToProjects(rootConfig: object, plugins: () => Plugin[]): void {
   const entries = (rootConfig as { test?: { resolvedProjects?: { viteConfig: ResolvedPlugins; projectConfig: SetupDeps }[] } }).test?.resolvedProjects ?? [];
-  // Projects that share a server (the root's, or browser instances) share its resolved config.
-  const attached = new Set<object>([rootConfig]);
   for (const { viteConfig, projectConfig } of entries) {
     // Each project builds its own externalization rules, also when it shares the root server.
     inlineSetupFile(projectConfig);
-    if (attached.has(viteConfig)) continue;
-    attached.add(viteConfig);
-    const fresh = plugins();
-    // Where Vite puts a project's own `enforce: 'pre'` plugins: before its resolver and TypeScript transform.
-    const insert = (list: readonly Plugin[]) => (list as Plugin[]).splice(list.findLastIndex((plugin) => plugin.enforce === 'pre') + 1, 0, ...fresh);
-    insert(viteConfig.plugins);
-    for (const environment of Object.values(viteConfig.environments)) insert(environment.plugins);
+    installProjectPlugins(viteConfig, plugins);
   }
+}
+
+function installProjectPlugins(config: ResolvedPlugins, plugins: () => Plugin[]): void {
+  // Projects can share a server with the root or with each other.
+  if (config.plugins.some(isSessionPlugin)) return;
+  const fresh = plugins();
+  // Where Vite puts a project's own `enforce: 'pre'` plugins: before its resolver and TypeScript transform.
+  const insert = (list: readonly Plugin[]) => (list as Plugin[]).splice(list.findLastIndex((plugin) => plugin.enforce === 'pre') + 1, 0, ...fresh);
+  insert(config.plugins);
+  for (const environment of Object.values(config.environments)) insert(environment.plugins);
 }
 
 async function closeQuietly(vitest: Vitest): Promise<void> {

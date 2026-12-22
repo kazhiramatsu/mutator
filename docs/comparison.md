@@ -31,7 +31,7 @@ Where the speed comes from:
 
 | | mutator | StrykerJS |
 |---|---|---|
-| test runners | Vitest 5; Jest 30 in native ESM mode, `bun test` (Bun 1.4+) and Playwright Test for browser code served by Vite (all experimental) | Jest, Vitest, Mocha, Jasmine, Karma, Cucumber, Tap, any command |
+| test runners | Vitest 4.0.18 through 5.x, plus experimental support for Jest 30 in native ESM mode, `bun test` (Bun 1.4+) and Playwright Test for browser code served by Vite | Jest, Vitest, Mocha, Jasmine, Karma, Cucumber, Tap, any command |
 | scope of a run | the whole project, or only `git diff <ref>` (`--since`) | `mutate` globs (with line ranges); `--incremental` reuses unchanged results but reports everything |
 | undetected mutants | split by where the tests stopped short: not detected, not infected, not reached (with a fix for each) | Survived, NoCoverage |
 | equivalent mutants | `mutator accept <key>` (keyed, outside the source, reported when stale) and `?.` proven unneeded by types; disable comments | disable comments (`// Stryker disable`, also honoured by mutator) |

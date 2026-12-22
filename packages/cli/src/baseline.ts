@@ -14,16 +14,8 @@ export const BASELINE_HINT =
   'can time out under instrumentation and parallel load: try --concurrency 1, or point --config at a mutator-only test config ' +
   'that raises testTimeout and the async util timeouts (set NODE_DEBUG=mutator for more detail).';
 
-/** Drops the project root from paths in a message (native and `/` separated, as Vite reports on Windows). */
-function relativize(message: string, root: string | undefined): string {
-  if (!root) return message;
-  let out = message.split(`${root}${sep}`).join('');
-  if (sep !== '/') out = out.split(`${root.replaceAll(sep, '/')}/`).join('');
-  return out;
-}
-
 /**
- * `relativize` for text that reports and caches keep. A path under the root is written with `/` on
+ * In reports and caches, a path under the root is written relative to it with `/` on
  * every platform. Other backslashes in the message stay.
  */
 export function portablePaths(message: string, root: string | undefined, separator: string = sep): string {
@@ -41,7 +33,7 @@ export function portablePaths(message: string, root: string | undefined, separat
 
 /** The first lines of a runner's error message, without colors, each line cut to a bounded length. */
 function excerpt(message: string, id: string, root: string | undefined): string[] {
-  const lines = relativize(message, root)
+  const lines = portablePaths(message, root)
     .replace(ANSI, '')
     .split('\n')
     .map((line) => line.trimEnd())
@@ -59,9 +51,10 @@ function excerpt(message: string, id: string, root: string | undefined): string[
 export function formatBaselineFailure(dry: Pick<DryRunResult, 'failed' | 'failures'>, root?: string): string {
   const out = [`tests fail without mutants (${dry.failed.length}):`];
   for (const id of dry.failed.slice(0, MAX_FAILURES)) {
-    out.push(`  ${id}`);
+    const label = portablePaths(id, root);
+    out.push(`  ${label}`);
     const message = dry.failures?.get(id);
-    if (message) for (const line of excerpt(message, id, root)) out.push(`    ${line}`);
+    if (message) for (const line of excerpt(message, label, root)) out.push(`    ${line}`);
   }
   if (dry.failed.length > MAX_FAILURES) out.push(`  ... and ${dry.failed.length - MAX_FAILURES} more`);
   out.push(BASELINE_HINT);

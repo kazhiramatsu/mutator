@@ -125,14 +125,31 @@ export function emptyDryRun(): DryRunResult {
   return { tests: [], coverage: new Map(), staticKeys: new Set(), failed: [], hits: new Map(), index: new Map(), staticByFile: new Map(), deps: new Map() };
 }
 
-/**
- * An error as the baseline report shows it: the message, then the first stack frame below it
- * (when the message does not already carry one). The CLI trims and bounds it.
- */
-export function describeError(error: unknown): string {
+function errorMessage(error: unknown): string {
   if (typeof error !== 'object' || error === null) return String(error);
-  const { message, stack, name } = error as { message?: unknown; stack?: unknown; name?: unknown };
-  const text = typeof message === 'string' ? (typeof name === 'string' && name && !message.startsWith(name) ? `${name}: ${message}` : message) : String(error);
+  const { message, name } = error as { message?: unknown; name?: unknown };
+  if (typeof message !== 'string') {
+    // A serialized cause can have no prototype or string conversion.
+    try { return String(error); } catch { return 'Unknown error'; }
+  }
+  return typeof name === 'string' && name && !message.startsWith(name) ? `${name}: ${message}` : message;
+}
+
+/** Keep causes ahead of the first stack frame in the CLI's four-line baseline excerpt. */
+export function describeError(error: unknown): string {
+  let text = errorMessage(error);
+  if (typeof error !== 'object' || error === null) return text;
+  const { stack } = error as { stack?: unknown };
+  const seen = new Set([error]);
+  let current = error;
+  while (seen.size < 4 && 'cause' in current) {
+    const cause = current.cause;
+    if (cause == null || seen.has(cause)) break;
+    text += `\nCaused by: ${errorMessage(cause)}`;
+    if (typeof cause !== 'object') break;
+    seen.add(cause);
+    current = cause;
+  }
   if (/^\s+at /m.test(text) || typeof stack !== 'string') return text;
   const frame = stack.split('\n').find((line) => /^\s+at /.test(line));
   return frame ? `${text}\n${frame.trim()}` : text;

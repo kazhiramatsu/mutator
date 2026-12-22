@@ -1,12 +1,16 @@
 # Test runners
 
-Mutator auto-detects Vitest 5, Vite+, native ESM Jest 30, and Bun 1.4+ in supported projects. Playwright Test requires explicit setup.
+Mutator auto-detects Vitest 4.0.18 through 5.x, Vite+, native ESM Jest 30, and Bun 1.4+ in supported projects. Playwright Test requires explicit setup.
 
 ## Vitest
 
-For an existing Vitest 5 project with sources under `src/`, follow the [quick start](../README.md#quick-start). Use `--config <path>` to select a Vitest config file.
+For an existing Vitest project with sources under `src/`, follow the [quick start](../README.md#quick-start). Use `--config <path>` to select a Vitest config file. Vitest 4.0 runs every test in each selected file. Vitest 4.1 and 5 can select individual tests by ID.
 
-Every kind of `test.projects` entry is instrumented: inline projects, config files, directories and globs such as `packages/*`, and the projects of a nested config. With several projects, test ids start with `[project]`. A project that a plugin adds while Vitest starts (`injectTestProjects`) stops the run with an error, because its tests would run the original code.
+Cloudflare Workers tests can run alongside Node tests in the same `test.projects` config, including Workers without `nodejs_compat`. Mutator skips child process tracking in workerd because Workers cannot start child processes.
+
+Mutator invalidates cached results when the root Vitest config, a project config or a dependency Vite records for either config changes. For Workers projects it also tracks `wrangler.jsonc`, `wrangler.json` and `wrangler.toml` in the project root. Custom Wrangler paths outside this set are not discovered automatically.
+
+Mutator instruments inline projects, config files, directories and globs such as `packages/*` in `test.projects`. Vitest 5 also resolves projects declared in a nested config. With several projects, test IDs start with `[project]`. Projects added by a plugin at run time (`injectTestProjects`) are unsupported. Mutator stops the run if a project would run uninstrumented code.
 
 ## Vite+ (vite-plus)
 
