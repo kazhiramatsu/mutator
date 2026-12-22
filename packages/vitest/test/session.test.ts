@@ -429,7 +429,7 @@ describe('run-time inputs', () => {
       });
       // Node's module loader reads WATCH_REPORT_DEPENDENCIES on its own: not an input of the test.
       expect(Object.fromEntries(dry.env ?? [])).toEqual({
-        'test/all-env.test.ts': ['*'],
+        'test/all-env.test.ts': ['*', 'MUTATOR_READS_AFTER_LISTING'],
         'test/reads.test.ts': ['MUTATOR_READS_FLAG', 'MUTATOR_READS_META', 'MUTATOR_READS_OTHER'],
       });
     } finally {
