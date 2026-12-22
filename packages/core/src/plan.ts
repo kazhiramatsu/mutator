@@ -126,7 +126,7 @@ export function plan(input: PlanInput): PlanEntry[] {
   /** A reusable kill: still a full matrix only while its covering tests are all unaffected. */
   const reuse = (m: Mutant, prev: MutantResult, isStatic: boolean): PlanEntry | undefined => {
     if (prev.status !== 'Killed') return { kind: 'reuse', mutant: m, result: prev };
-    const full = prev.matrix === true && sameTests(m, prev, isStatic);
+    const full = prev.matrix === true && !prev.attribution && sameTests(m, prev, isStatic);
     if (input.killMatrix && !full) return undefined;
     if (full || !prev.matrix) return { kind: 'reuse', mutant: m, result: prev };
     const { matrix: _stale, ...result } = prev;

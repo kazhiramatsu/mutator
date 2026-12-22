@@ -10,6 +10,7 @@
 ### Fixed
 
 - **core:** Keep named test failures, whole-file detections and module load errors distinct through sharding and cache reuse.
+- **cli:** Retry incomplete kill matrices and retain removed-test comparisons when upgrading a compatible 0.0.19 snapshot.
 - **bench:** Keep the input report stable during replay, reject incomplete runs and include selection costs for empty plans.
 
 ## 0.5.12 - 2026-12-22

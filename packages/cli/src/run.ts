@@ -30,7 +30,7 @@ import { executeJobs } from './execute.ts';
 import { changedFiles } from './git.ts';
 import { type KillMatrixAnalysis, analyzeKillMatrix } from './kill-matrix.ts';
 import type { PluginSpec } from './plugins.ts';
-import { SNAPSHOT_VERSION, buildSnapshot, environmentFiles, environmentHash, mutationSettings } from './reuse.ts';
+import { SNAPSHOT_VERSION, buildSnapshot, environmentFiles, environmentHash, legacyComparison, mutationSettings } from './reuse.ts';
 import { type Runner, createRunnerSession } from './runner.ts';
 import { collectSources, importResolver, resolveSetup } from './setup.ts';
 import { changesSince, diffTouched, sinceFocus, skippedInDiff, uncollectedTests } from './since.ts';
@@ -290,8 +290,9 @@ export async function runMutation(options: RunOptions): Promise<Report> {
       if (previous) break;
     }
     const valid = previous !== undefined && previous.toolVersion === SNAPSHOT_VERSION && previous.envHash === envHash && previous.index !== undefined;
-    // The previous snapshot when it can be reused; every consumer below goes through this.
+    // Only the current version may supply execution, coverage or type-check caches.
     const reusable = valid ? previous : undefined;
+    const comparison = reusable ?? legacyComparison(previous, envHash);
     // Jest cannot tell whether an untracked helper changed the outcome of a test that
     // still covers the same mutants. An explicit refresh must execute those mutants again.
     const refreshVerdicts = runner === 'jest' && options.fullDryRun;
@@ -358,27 +359,27 @@ export async function runMutation(options: RunOptions): Promise<Report> {
 
     const diffFiles = options.includeTestChanges && options.since ? new Set(changedFiles(root, options.since, { untracked: true })) : undefined;
     const priorSelection: SelectionReason[] = [
-      ...(reusable?.testReview?.selection ?? []),
-      ...(reusable?.testReview?.regressions ?? []).map((r) => ({ key: r.key, reason: 'changedTest' as const, tests: r.previousKillers })),
+      ...(comparison?.testReview?.selection ?? []),
+      ...(comparison?.testReview?.regressions ?? []).map((r) => ({ key: r.key, reason: 'changedTest' as const, tests: r.previousKillers })),
     ];
-    const changedTests = reusable ? changedTestIds(reusable.tests, merged.tests) : new Set<string>();
+    const changedTests = comparison ? changedTestIds(comparison.tests, merged.tests) : new Set<string>();
     if (diffFiles) {
       const helpers = new Set([...diffFiles].filter((file) => !mutated.has(file)));
-      const ids = [...merged.tests.map((t) => t.id), ...(reusable?.tests.map((t) => t.id) ?? []), ...priorSelection.flatMap((s) => s.tests)];
+      const ids = [...merged.tests.map((t) => t.id), ...(comparison?.tests.map((t) => t.id) ?? []), ...priorSelection.flatMap((s) => s.tests)];
       for (const id of ids) {
         const file = testFileOf(id);
         if (diffFiles.has(file) || (merged.deps.get(file) ?? []).some((dep) => helpers.has(dep))) changedTests.add(id);
       }
     }
     const selectionReasons = diffFiles ? testChangeSelection({
-      root, mutants, coverage: merged.coverage, previous: reusable?.results ?? [], deps: merged.deps,
+      root, mutants, coverage: merged.coverage, previous: comparison?.results ?? [], deps: merged.deps,
       changed: changedTests,
       prior: priorSelection,
     }) : [];
-    const testChanges = diffFiles && reusable ? reviewTestChanges(reusable.tests, merged.tests, diffFiles, reusable.testReview?.tests)
-      : reusable ? compareTests(reusable.tests, merged.tests) : undefined;
+    const testChanges = diffFiles && comparison ? reviewTestChanges(comparison.tests, merged.tests, diffFiles, comparison.testReview?.tests)
+      : comparison ? compareTests(comparison.tests, merged.tests) : undefined;
     const selected = touched && new Set([...touched, ...selectionReasons.map((r) => r.key)]);
-    const since = selected ? sinceFocus(selected, reusable?.results ?? [], merged.tests, reusable?.testReview?.regressions) : undefined;
+    const since = selected ? sinceFocus(selected, comparison?.results ?? [], merged.tests, comparison?.testReview?.regressions) : undefined;
     const unknownKeys = options.only ? [...options.only].filter((k) => !mutants.some((m) => m.key === k)) : [];
     const inScope = options.only ? selectOnly(options.only, since, mutants) : since;
     const assigned = shard ? entries.filter((e) => owns(e.mutant.key)) : entries;
@@ -452,17 +453,17 @@ export async function runMutation(options: RunOptions): Promise<Report> {
     // whatever the re-collected tests wrote during this dry run.
     const savedTestFiles = Object.fromEntries(Object.entries(finalTestFiles).map(([file, key]) => [file, dryFiles.has(file) ? key : testFiles[file] ?? key]));
     const snapshot = buildSnapshot(root, previousVerdicts, { envHash, envFiles, results, mutants, merged, testFiles: savedTestFiles, sources, typecheckTimedOut: typecheck.timedOut });
-    const regressions = detectionRegressions(reusable?.results ?? [], report, reusable?.testReview?.regressions);
-    if (diffFiles || regressions.length || reusable?.testReview) {
+    const regressions = detectionRegressions(comparison?.results ?? [], report, comparison?.testReview?.regressions);
+    if (diffFiles || regressions.length || comparison?.testReview) {
       const current = new Map(report.map((e) => [e.mutant.key, e]));
-      const history = new Map((reusable?.testReview?.regressions ?? []).filter((r) => {
+      const history = new Map((comparison?.testReview?.regressions ?? []).filter((r) => {
         const entry = current.get(r.key);
         return entry?.status === 'Pending' && entry.mutant.scope.hash === r.scopeHash;
       }).map((r) => [r.key, r]));
       for (const regression of regressions) history.set(regression.key, { ...regression, scopeHash: current.get(regression.key)!.mutant.scope.hash });
       snapshot.testReview = {
-        selection: diffFiles ? selectionReasons : reusable?.testReview?.selection ?? [],
-        tests: diffFiles ? testChanges ?? { added: [], changed: [], removed: [] } : reusable?.testReview?.tests ?? { added: [], changed: [], removed: [] },
+        selection: diffFiles ? selectionReasons : comparison?.testReview?.selection ?? [],
+        tests: diffFiles ? testChanges ?? { added: [], changed: [], removed: [] } : comparison?.testReview?.tests ?? { added: [], changed: [], removed: [] },
         regressions: [...history.values()],
       };
     }
@@ -496,10 +497,10 @@ export async function runMutation(options: RunOptions): Promise<Report> {
       scope: inScope ? 'diff' : 'all',
       durationMs: performance.now() - started,
       notRun,
-      comparison: reusable ? 'available' : 'unavailable',
+      comparison: comparison ? 'available' : 'unavailable',
       ...(testChanges ? { testChanges } : {}),
       ...(selectionReasons.length ? { selectionReasons } : {}),
-      ...(reusable ? { regressions: inScope ? regressions.filter((r) => inScope.has(r.key)) : regressions } : {}),
+      ...(comparison ? { regressions: inScope ? regressions.filter((r) => inScope.has(r.key)) : regressions } : {}),
       ...(timeoutRetries.retried ? { timeoutRetries } : {}),
       ...(runtimeErrorRetries.retried ? { runtimeErrorRetries } : {}),
       ...(options.only ? { selection: 'only' as const } : {}),

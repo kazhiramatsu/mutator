@@ -548,6 +548,15 @@ describe('kill matrix', () => {
   const a = mutant('a');
   const matrix = (r: MutantResult): MutantResult => ({ ...r, matrix: true });
 
+  it('a named kill alongside a shard error can satisfy an ordinary run but needs a fresh matrix', () => {
+    const tests = [test('a#k'), test('b#t')];
+    const attribution = { tests: ['a#k'], files: [], loadErrors: [] };
+    const previous = snapshot([matrix({ ...result(a, 'Killed', ['a#k', 'b#t'], ['a#k']), attribution })], tests);
+    const options = { mutants: [a], tests, previous, coverage: cov({ a: ['a#k', 'b#t'] }) };
+    expect(only(plan(input(options))).kind).toBe('reuse');
+    expect(only(plan(input({ ...options, killMatrix: true }))).kind).toBe('run');
+  });
+
   it('re-runs a kill recorded with early exit: its killedBy may be incomplete', () => {
     const tests = [test('k1'), test('t2')];
     const previous = snapshot([result(a, 'Killed', ['k1', 't2'], ['k1'])], tests);

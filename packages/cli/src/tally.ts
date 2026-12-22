@@ -7,8 +7,9 @@ import type { ReportEntry } from './run.ts';
 import { type TypecheckResult, typeErrorReason } from './typecheck.ts';
 
 /** Carry the flat list and its optional disambiguation together across report and cache boundaries. */
-export function failuresOf({ killedBy, attribution }: Pick<MutantResult, 'killedBy' | 'attribution'>) {
-  return attribution ? { killedBy, attribution } : { killedBy };
+export function failuresOf({ status, killedBy, attribution }: Pick<MutantResult, 'status' | 'killedBy' | 'attribution'>, matrix = false) {
+  if (attribution) return { killedBy, attribution };
+  return matrix && status === 'Killed' ? { killedBy, matrix: true as const } : { killedBy };
 }
 
 /** The snapshot's result for a report entry. `coveredBy` overrides the entry's (an ignored mutant keeps none). */
@@ -102,7 +103,7 @@ export function classifyPlan(entries: readonly PlanEntry[], coverage: MergedDryR
           tally.hold(index, { mutant, status: 'NoCoverage', source: 'reuse', killedBy: [], coveredBy });
           break;
         }
-        tally.settle(index, { mutant, status: result.status, source: 'reuse', ...failuresOf(result), coveredBy, ...(result.reason ? { reason: result.reason } : {}), ...(result.matrix ? { matrix: true as const } : {}) }, { ...result, coveredBy });
+        tally.settle(index, { mutant, status: result.status, source: 'reuse', ...failuresOf(result, result.matrix), coveredBy, ...(result.reason ? { reason: result.reason } : {}) }, { ...result, coveredBy });
         break;
       }
       case 'run':

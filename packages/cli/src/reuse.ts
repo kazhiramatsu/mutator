@@ -24,6 +24,24 @@ import { namedTsconfig } from './typecheck.ts';
 // could masquerade as killing tests), so old snapshots are not reused.
 export const SNAPSHOT_VERSION = '0.0.20';
 
+/** The old snapshot can identify removed detectors even though its verdicts must be measured again.
+ * Keep only unambiguous test IDs. A path among the old failures may just be a module load error. */
+export function legacyComparison(previous: CliSnapshot | undefined, envHash: string): Pick<CliSnapshot, 'tests' | 'results' | 'testReview'> | undefined {
+  if (previous?.toolVersion !== '0.0.19' || previous.envHash !== envHash || !previous.index || !previous.testFiles) return undefined;
+  const named = (id: string) => id.includes('#') && !Object.hasOwn(previous.testFiles, id);
+  const results = previous.results.map((r): MutantResult => {
+    if (r.status !== 'Killed' || r.killedBy.every(named)) return r;
+    const killedBy = r.killedBy.filter(named);
+    return { ...r, killedBy, status: killedBy.length ? 'Killed' : 'Pending' };
+  });
+  const review = previous.testReview;
+  const regressions = review?.regressions.flatMap(r => {
+    const previousKillers = r.previousKillers.filter(named);
+    return previousKillers.length ? [{ ...r, previousKillers }] : [];
+  });
+  return { tests: previous.tests, results, ...(review && regressions ? { testReview: { ...review, regressions } } : {}) };
+}
+
 export const ENV_FILES = ['package.json', 'pnpm-lock.yaml', 'package-lock.json', 'yarn.lock', 'bun.lock', 'bun.lockb', 'tsconfig.json', 'pnpm-workspace.yaml'];
 
 /** Environment files of this package and its enclosing workspaces, relative to the package. */

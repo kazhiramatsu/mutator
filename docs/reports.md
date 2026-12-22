@@ -125,7 +125,7 @@ Polyproctor reads the detecting files from `detections` and accepts `killers` fr
 
 If one test fails and another module fails to load, only the test contributes a detection. Both load errors and whole-file failures make the matrix incomplete. In the Node run report, `killedBy` retains the combined list. A `Killed` entry with file-level observations has an extra `attribution` object separating named test IDs (`tests`), whole-file detections (`files`) and module load errors (`loadErrors`). These lists can contain the same string.
 
-Snapshot version `0.0.20` preserves the distinction. Run `mutator` once to refresh older snapshots before using `select-tests`. The selection JSON stays at schema version 1.
+Snapshot version `0.0.20` preserves the distinction. Run `mutator` once to refresh older snapshots before using `select-tests`. The selection JSON stays at schema version 1. During a refresh, an otherwise compatible `0.0.19` snapshot supplies unambiguous named detections for test-change comparisons and removed-test rechecks only. The run measures coverage and verdicts again. If the environment changes, including the lockfile, establish a new baseline before editing tests.
 
 Run [`node bench/polyproctor.ts ../polyproctor/bin/ppr.mjs`](../bench/polyproctor.ts) from this repository to compare ordering with and without learned durations. See the [design and measurements](polyproctor.md#evidence) for the cases where the first failure moves earlier, moves later or stays in place.
 
@@ -171,7 +171,7 @@ Skipped candidates are not counted, reported or cached. An inner mutant that is 
 npx mutator --kill-matrix
 ```
 
-A normal run stops each mutant at its first failing test, so `killedBy` names the first killer, not every test that can kill it. `--kill-matrix` runs every covering test for every mutant: no early exit inside a test file, every test file runs, and long runs split across sessions run all their shards. Each Killed result then records all its killing tests and is marked as a full matrix in the snapshot. The text summary adds a section, and the JSON (`killMatrix` in `mutation.json`) and agent reporters carry the full lists:
+A normal run stops each mutant at its first failing test, so `killedBy` can omit other detectors. `--kill-matrix` runs every covering test for every mutant, including all shards of long runs. Only kills with complete test attribution get the full matrix mark. If a file fails to load, a shard encounters a runtime error, or a failure can only be attributed to a whole file, the next matrix run retries the mutant. The text summary adds a section, and the JSON (`killMatrix` in `mutation.json`) and agent reporters carry the full lists.
 
 - **detects nothing**: tests that cover at least one mutant but kill none. They run the code without an assertion mutation can observe.
 - **subsumed**: tests whose kill set is a strict subset of another single test's, with that test (largest kill set first).

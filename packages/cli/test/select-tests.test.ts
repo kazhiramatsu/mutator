@@ -280,12 +280,15 @@ describe('mutator select-tests', { timeout: 60_000 }, () => {
     const first = await runMutation(options);
     const mixed = first.entries.filter(e => e.status === 'Killed' && e.killedBy.includes('test/load.test.ts'));
     expect(mixed.length).toBeGreaterThan(0);
-    const warm = await runMutation(options);
+    const warm = await runMutation({ ...options, killMatrix: false });
+    const retry = await runMutation(options);
     for (const entry of mixed) {
       const reused = warm.entries.find(e => e.mutant.key === entry.mutant.key)!;
       expect(reused.source).toBe('reuse');
       expect(reused.attribution?.loadErrors).toEqual(['test/load.test.ts']);
       expect(reused.attribution?.tests).toContain(A1);
+      expect(retry.entries.find(e => e.mutant.key === entry.mutant.key)?.source).toBe('run');
+      expect(entry.matrix).toBeUndefined();
     }
     edit('src/a.ts', 'return n * 2;', 'return n + n;');
     const report = await selectTestsSince({ ...options, since: 'HEAD' });

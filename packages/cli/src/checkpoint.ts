@@ -33,11 +33,11 @@ export class Checkpoint {
       const saved = outcomes.get(id);
       if (saved === undefined) return true;
       const outcome: MutantRunResult = JSON.parse(saved);
+      if (killMatrix && outcome.attribution) return true;
       const { status, durationMs, reason } = outcome;
       const entry = {
-        ...tally.report[job.index]!, status, ...failuresOf(outcome), source: 'reuse' as const,
+        ...tally.report[job.index]!, status, ...failuresOf(outcome, killMatrix), source: 'reuse' as const,
         ...(reason ? { reason } : {}),
-        ...(killMatrix && status === 'Killed' ? { matrix: true as const } : {}),
       };
       tally.settle(job.index, entry, resultOf(entry, { durationMs }));
       this.promoted.add(id);
