@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { instrument, toResult } from '@mizchi/mutator-core';
 import { changedTestIds, detectionRegressions, testChangeSelection } from '../src/test-impact.ts';
 import type { ReportEntry } from '../src/run.ts';
+import { sinceFocus } from '../src/since.ts';
 
 const root = '/project';
 const mutants = instrument(`${root}/src/a.ts`, 'export const double = (n: number) => n * 2;').mutants;
@@ -28,6 +29,17 @@ describe('test change impact', () => {
   test('a deleted test keeps its former coverage in the selected work', () => {
     const reasons = testChangeSelection({ root, mutants, changed: new Set(['test/a.ts#old']), previous: [before], coverage: new Map(), deps: new Map() });
     expect(reasons).toEqual([{ key: mutant.key, reason: 'changedTest', tests: ['test/a.ts#old'] }]);
+  });
+
+  test('a file-only regression stays visible and cannot be cleared by an unrelated test with the same ID', () => {
+    const file = 'test/a.ts#old';
+    const old = { ...before, killedBy: [file, 'broken.ts'], attribution: { tests: [], files: [file], loadErrors: ['broken.ts'] } };
+    const entry: ReportEntry = { mutant, status: 'Survived', source: 'run', killedBy: [], coveredBy: [] };
+    const regressions = detectionRegressions([old], [entry]);
+    expect(regressions).toEqual([{ key: mutant.key, status: 'Survived', previousKillers: [], previousFiles: [file] }]);
+    const history = regressions.map(r => ({ ...r, scopeHash: mutant.scope.hash }));
+    expect(detectionRegressions([], [entry], history)).toEqual(regressions);
+    expect(sinceFocus(new Set(), [], [{ id: file }], history).get(mutant.key)).toBe('recheck');
   });
 
   test('pending results and changed functions do not establish a detection regression', () => {

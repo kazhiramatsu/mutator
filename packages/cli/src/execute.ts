@@ -9,7 +9,7 @@ import { oneLine } from './report.ts';
 import type { ReportEntry } from './run.ts';
 import { type Runner, type RunnerSessionOptions, createRunnerSession } from './runner.ts';
 import { runSharded, splitByFile } from './shard.ts';
-import { type Job, type Tally, resultOf } from './tally.ts';
+import { type Job, type Tally, failuresOf, resultOf } from './tally.ts';
 import { RetryCounts, type TimeoutRetries, runWithTimeoutRetry } from './timeout-retry.ts';
 import { type RunEstimate, estimateWork, formatDuration, remainingMs } from './estimate.ts';
 
@@ -141,7 +141,7 @@ export async function executeJobs(jobs: Job[], tally: Tally, ctx: ExecuteContext
       observedWorkMs += outcome.durationMs;
 
       const matrix = ctx.killMatrix && outcome.status === 'Killed' ? { matrix: true as const } : {};
-      const settled: ReportEntry = { mutant, status: outcome.status, source: 'run', killedBy: outcome.killedBy, coveredBy: report[index]!.coveredBy, ...(outcome.reason ? { reason: outcome.reason } : {}), ...matrix };
+      const settled: ReportEntry = { mutant, status: outcome.status, source: 'run', ...failuresOf(outcome), coveredBy: report[index]!.coveredBy, ...(outcome.reason ? { reason: outcome.reason } : {}), ...matrix };
       tally.settle(index, settled, resultOf(settled, { durationMs: outcome.durationMs }));
       if (interactive) update();
       else log(`[${resumed + executed + decided}/${total}] ${outcome.status.padEnd(8)} ${relative(root, mutant.file)}:${mutant.location.start.line} ${oneLine(mutant.original)} -> ${oneLine(mutant.replacement)}${large && executed < jobs.length ? ` (${eta()})` : ''}`);

@@ -221,14 +221,7 @@ export async function createSession(options: SessionOptions): Promise<Session> {
         await vitest.globTestSpecifications();
         return { status: 'Timeout', timeoutCause: 'time', killedBy: [], durationMs };
       }
-      // A test outside the selection may only fail because another test changed
-      // shared state. Credit the file, keeping this kill out of per-test comparisons.
-      const selected = wholeFile && !isStatic ? new Set(testIds) : undefined;
-      const killerId = (test: TestCase) => {
-        const id = idOf(test);
-        return selected && !selected.has(id) ? relative(options.root, test.module.moduleId) : id;
-      };
-      return { ...classifyRun(report(outcome, options.root, previousModules, startedModules, testIds, observed, killerId)), durationMs };
+      return { ...classifyRun(report(outcome, options.root, previousModules, startedModules, testIds, observed, idOf, wholeFile && !isStatic)), durationMs };
     },
 
     async close() {
@@ -490,8 +483,15 @@ function report(
   testIds: readonly string[],
   observed: readonly TestCase[],
   idOf: (test: TestCase) => string,
+  wholeFileFallback: boolean,
 ): RunReport {
-  const entry = (test: TestCase) => ({ id: idOf(test), failed: test.result().state === 'failed', messages: (test.result().errors ?? []).map((e) => e.message ?? '') });
+  const selected = new Set(testIds);
+  const entry = (test: TestCase) => {
+    const id = idOf(test);
+    // An unselected test may only fail because a selected one changed shared state.
+    const fileOnly = wholeFileFallback && !selected.has(id) ? relative(root, test.module.moduleId) : undefined;
+    return { id, ...(fileOnly ? { fileOnly } : {}), failed: test.result().state === 'failed', messages: (test.result().errors ?? []).map((e) => e.message ?? '') };
+  };
   // A failure the watch observed counts even outside the selection: it cancelled the run
   // (a static mutant runs whole modules), and a cancelled run may report it as pending.
   const tests = observed.map((test) => ({ ...entry(test), failed: true }));

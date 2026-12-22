@@ -4,7 +4,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { hash, type MutantRunResult } from '@mizchi/mutator-core';
-import { resultOf, type Job, type Tally } from './tally.ts';
+import { failuresOf, resultOf, type Job, type Tally } from './tally.ts';
 
 export class Checkpoint {
   private readonly db: DatabaseSync;
@@ -32,9 +32,10 @@ export class Checkpoint {
       const id = jobHash(job);
       const saved = outcomes.get(id);
       if (saved === undefined) return true;
-      const { status, killedBy, durationMs, reason }: MutantRunResult = JSON.parse(saved);
+      const outcome: MutantRunResult = JSON.parse(saved);
+      const { status, durationMs, reason } = outcome;
       const entry = {
-        ...tally.report[job.index]!, status, killedBy, source: 'reuse' as const,
+        ...tally.report[job.index]!, status, ...failuresOf(outcome), source: 'reuse' as const,
         ...(reason ? { reason } : {}),
         ...(killMatrix && status === 'Killed' ? { matrix: true as const } : {}),
       };

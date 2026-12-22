@@ -2,6 +2,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import { delimiter, join, resolve } from 'node:path';
 import {
   type InstrumentOptions,
+  type KillAttribution,
   type Mutant,
   type MutantStatus,
   type ResultReason,
@@ -141,6 +142,8 @@ export interface ReportEntry {
    */
   source: 'run' | 'reuse' | 'static' | 'skipped';
   killedBy: string[];
+  /** Splits a Killed verdict with file-level observations into tests, files and load errors. */
+  attribution?: KillAttribution;
   /** Tests that executed the mutant in the (merged) coverage run. */
   coveredBy: string[];
   /**

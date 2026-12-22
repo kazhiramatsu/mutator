@@ -38,7 +38,9 @@ describe('classifyRun', () => {
     expect(classifyRun(run({ tests: [{ id: 'a#x', failed: true, messages: [HIT] }, { id: 'a#y', failed: true, messages: ['expected 1'] }] }))).toEqual({ status: 'Killed', killedBy: ['a#x', 'a#y'] });
     expect(classifyRun(run({ tests: [{ id: 'a#x', failed: true, messages: [HIT, 'afterEach broke'] }] }))).toMatchObject({ status: 'Killed' });
     expect(classifyRun(run({ tests: [{ id: 'a#x', failed: true, messages: [] }] }))).toMatchObject({ status: 'Killed' });
-    expect(classifyRun(run({ tests: [{ id: 'a#x', failed: true, messages: [HIT] }], fileErrors: [{ file: 'b', message: 'cannot load' }] }))).toEqual({ status: 'Killed', killedBy: ['a#x', 'b'] });
+    expect(classifyRun(run({ tests: [{ id: 'a#x', failed: true, messages: [HIT] }], fileErrors: [{ file: 'b', message: 'cannot load' }] }))).toEqual({
+      status: 'Killed', killedBy: ['a#x', 'b'], attribution: { tests: ['a#x'], files: [], loadErrors: ['b'] },
+    });
   });
 
   test('test files that fail to load with no test failing are a runtime error naming the files and the first error', () => {

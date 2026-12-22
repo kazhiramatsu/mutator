@@ -1,5 +1,6 @@
 // Planner: decides per mutant whether to reuse a cached result, skip, or run (and with which tests).
 // Pure functions only; inputs are the contract types from types.ts.
+import { killingTests } from './classify.ts';
 import type {
   Mutant,
   MutantResult,
@@ -98,7 +99,7 @@ export function plan(input: PlanInput): PlanEntry[] {
     const sk = scopeKey(r.file, r.scopeId);
     const counts = killsByScope.get(sk) ?? new Map<string, number>();
     killsByScope.set(sk, counts);
-    for (const t of r.killedBy) counts.set(t, (counts.get(t) ?? 0) + 1);
+    for (const t of killingTests(r)) counts.set(t, (counts.get(t) ?? 0) + 1);
   }
 
   // Every covering test is unaffected and none is new: running again would give the same
@@ -116,7 +117,7 @@ export function plan(input: PlanInput): PlanEntry[] {
 
   const canReuse = (m: Mutant, prev: MutantResult, isStatic: boolean): boolean => {
     if (prev.scopeHash !== m.scope.hash || prev.file !== m.file) return false;
-    if (prev.status === 'Killed') return prev.killedBy.some((t) => testById.has(t) && !affects(t, m));
+    if (prev.status === 'Killed') return killingTests(prev).some((t) => testById.has(t) && !affects(t, m));
     // Re-checked every run: cheap, and the types it depends on may live in other files.
     if (prev.status === 'Ignored' || prev.status === 'Pending' || prev.status === 'CompileError') return false;
     return sameTests(m, prev, isStatic);
@@ -142,11 +143,11 @@ export function plan(input: PlanInput): PlanEntry[] {
   };
 
   const order = (m: Mutant, prev: MutantResult | undefined, selected: string[]): string[] => {
-    const killers = new Map((prev?.killedBy ?? []).map((t, i) => [t, i]));
+    const own = prev ? killingTests(prev) : [];
+    const killers = new Map(own.map((t, i) => [t, i]));
     const siblings = killsByScope.get(scopeKey(m.file, m.scope.id)) ?? new Map<string, number>();
     // previous killers of this mutant count towards siblings too; subtract them out
-    const ownKills = new Set(prev?.status === 'Killed' ? prev.killedBy : []);
-    const siblingKills = (t: string) => (siblings.get(t) ?? 0) - (ownKills.has(t) ? 1 : 0);
+    const siblingKills = (t: string) => (siblings.get(t) ?? 0) - (killers.has(t) ? 1 : 0);
     const duration = (t: string) => testById.get(t)?.durationMs ?? Infinity;
     const rank = (t: string): [number, number, number] => {
       const k = killers.get(t);

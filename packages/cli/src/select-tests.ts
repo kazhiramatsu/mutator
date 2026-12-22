@@ -1,7 +1,7 @@
 // Rank tests for a diff from the last run, or from static imports before the first run.
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { type MutantResult, testFileOf, relativePath as relative } from '@mizchi/mutator-core';
+import { type MutantResult, killingTests, testFileOf, relativePath as relative } from '@mizchi/mutator-core';
 import { extractScopes, selectAffectedTests } from '@mizchi/test-impact';
 import { loadersOf } from './consumers.ts';
 import { hasFullMatrix } from './kill-matrix.ts';
@@ -94,13 +94,13 @@ export function selectTests(input: SelectionInput): Selection {
     const at = `${source}#${r.scopeId}`;
     seen.add(`${r.file}#${r.scopeId}`);
     if (r.status === 'Killed') {
-      const files = new Set<string>();
-      for (const test of new Set(r.killedBy)) {
+      const files = new Set(r.attribution?.files.filter(file => Object.hasOwn(input.testFiles, file)));
+      for (const test of new Set(killingTests(r))) {
         if (present.has(test)) {
           bump(kills, test, at);
           files.add(fileOf(test));
-        } else if (Object.hasOwn(input.testFiles, test)) {
-          // Whole-file runs can only attribute some failures to the module (Vitest 4.0).
+        } else if (!r.attribution && r.killedBy.length === 1 && Object.hasOwn(input.testFiles, test)) {
+          // A legacy single-path kill has no accompanying test or load error.
           files.add(test);
         }
       }

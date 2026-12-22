@@ -1,5 +1,5 @@
 // Test changes select mutation work; regressions compare verdicts only for unchanged code.
-import { type Mutant, type MutantResult, type TestInfo, testFileOf, relativePath as relative } from '@mizchi/mutator-core';
+import { type Mutant, type MutantResult, type TestInfo, killingTests, testFileOf, relativePath as relative } from '@mizchi/mutator-core';
 import type { ReportEntry } from './run.ts';
 import { isUndetected } from './status.ts';
 
@@ -13,6 +13,8 @@ export interface DetectionRegression {
   key: string;
   status: 'Survived' | 'NoCoverage';
   previousKillers: string[];
+  /** Whole-file detections that could not be attributed to a named test. */
+  previousFiles?: string[];
 }
 
 export interface TestReview {
@@ -104,8 +106,11 @@ export function detectionRegressions(previous: readonly MutantResult[], entries:
     const old = before.get(e.mutant.key);
     const existing = known.get(e.mutant.key);
     if (!isUndetected(e.status)) return [];
-    const killers = old?.status === 'Killed' && old.scopeHash === e.mutant.scope.hash && old.file === e.mutant.file
-      ? old.killedBy : existing?.scopeHash === e.mutant.scope.hash ? existing.previousKillers : undefined;
-    return killers ? [{ key: e.mutant.key, status: e.status as DetectionRegression['status'], previousKillers: [...killers] }] : [];
+    const prior = old?.status === 'Killed' && old.scopeHash === e.mutant.scope.hash && old.file === e.mutant.file
+      ? { previousKillers: [...killingTests(old)], previousFiles: old.attribution?.files }
+      : existing?.scopeHash === e.mutant.scope.hash ? existing : undefined;
+    if (!prior) return [];
+    const { previousKillers, previousFiles } = prior;
+    return [{ key: e.mutant.key, status: e.status as DetectionRegression['status'], previousKillers, ...(previousFiles?.length ? { previousFiles } : {}) }];
   });
 }

@@ -265,6 +265,13 @@ describe('plan cache validity', () => {
 describe('plan reuse: Killed', () => {
   const a = mutant('a');
 
+  it('does not reuse the verdict of a file that shares its name with an unchanged test', () => {
+    const id = 'a.test.ts#other.test.ts';
+    const tests = [test(id), test('k1')];
+    const previous = snapshot([{ ...result(a, 'Killed', ['k1'], [id]), attribution: { tests: [], files: [id], loadErrors: [] } }], tests);
+    expect(runTests(only(plan(input({ mutants: [a], tests, previous }))))).toEqual(['k1']);
+  });
+
   it('reuses when a killer still exists unchanged', () => {
     const tests = [test('k1'), test('k2', 10, 'new')];
     const previous = snapshot([result(a, 'Killed', ['k1', 'k2'], ['k1', 'k2'])], [test('k1'), test('k2')]);

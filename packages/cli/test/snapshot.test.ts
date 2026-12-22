@@ -1,4 +1,4 @@
-import { mkdtempSync, statSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { MutantResult, RunSnapshot } from '@mizchi/mutator-core';
@@ -23,6 +23,17 @@ const results: MutantResult[] = Array.from({ length: 2000 }, (_, i) => ({
 const snapshot: RunSnapshot & { extra: { nested: string[] } } = { toolVersion: 'v', envHash: 'e', tests, results, extra: { nested: ['kept as is'] } };
 
 describe('snapshot format', () => {
+  test('keeps named, whole-file and load failures distinct even when all have the same spelling', ({ onTestFinished }) => {
+    const dir = mkdtempSync(join(tmpdir(), 'snap-'));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    const path = join(dir, 'snapshot.json');
+    const id = tests[0]!.id;
+    const attribution = { tests: [id], files: [id], loadErrors: [id] };
+    const mixed = { ...snapshot, results: [results[0]!, results[3]!].map(r => ({ ...r, killedBy: [id], attribution })) };
+    writeSnapshot(path, mixed, root);
+    expect(readSnapshot(path, root)).toEqual(mixed);
+  });
+
   test('round-trips exactly (paths relative on disk, absolute in memory)', () => {
     const path = join(mkdtempSync(join(tmpdir(), 'snap-')), 'snapshot.json');
     writeSnapshot(path, snapshot, root);

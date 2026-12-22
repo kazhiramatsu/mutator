@@ -20,8 +20,9 @@ import { namedTsconfig } from './typecheck.ts';
 // environment variables tests read; 0.0.16: MissingAwait and RegexFlag on by default;
 // 0.0.17: Vitest could attribute errors from a previous run; 0.0.18: a type check
 // could include another file's mutant; 0.0.19: Vitest snapshots could omit root,
-// imported and Wrangler configuration), so old snapshots are not reused.
-export const SNAPSHOT_VERSION = '0.0.19';
+// imported and Wrangler configuration; 0.0.20: load errors and whole-file failures
+// could masquerade as killing tests), so old snapshots are not reused.
+export const SNAPSHOT_VERSION = '0.0.20';
 
 export const ENV_FILES = ['package.json', 'pnpm-lock.yaml', 'package-lock.json', 'yarn.lock', 'bun.lock', 'bun.lockb', 'tsconfig.json', 'pnpm-workspace.yaml'];
 

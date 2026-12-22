@@ -110,7 +110,7 @@ export function formatSummary(report: Report, root: string, thresholds: Threshol
   list(lines, `accepted, but it no longer type-checks - remove from ${ACCEPTED_FILE} or update its type:`, report.entries.filter((e) => noLongerTypes.has(e.mutant.key)), root, true, 'acceptance.compileError in --reporter agent');
   if (stale.length > 0) lines.push('', `accepted, but the mutant no longer exists - remove from ${ACCEPTED_FILE}:`, ...stale.map((key) => `  ${key}`));
   if (report.killMatrix) killMatrixSection(lines, report.killMatrix);
-  if (report.regressions?.length) lines.push('', 'detection regressed - unchanged code was detected before, review the tests:', ...report.regressions.slice(0, MAX_LISTED).map((r) => `  ${r.key}  ${r.status}, previously killed by ${r.previousKillers.join(', ')}`));
+  if (report.regressions?.length) lines.push('', 'detection regressed - unchanged code was detected before, review the tests:', ...report.regressions.slice(0, MAX_LISTED).map((r) => `  ${r.key}  ${r.status}, previously killed by ${[...r.previousKillers, ...(r.previousFiles ?? [])].join(', ')}`));
   return lines.join('\n');
 }
 
