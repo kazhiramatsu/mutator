@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, matchesGlob, normalize, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { debuglog } from 'node:util';
@@ -36,6 +36,9 @@ const SETUP_FILE = realpathSync.native(fileURLToPath(new URL(import.meta.url.end
 // Matches the setup file's module id, which Vite writes with forward slashes on every platform.
 const SETUP_ID = new RegExp(`^${SETUP_FILE.replaceAll('\\', '/').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:[?#]|$)`);
 const debug = debuglog('mutator');
+// Project plugins can use the same name. Only trust the transform installed here.
+const SESSION_PLUGIN = Symbol(INSTRUMENT_PLUGIN);
+const isSessionPlugin = (plugin: Plugin) => SESSION_PLUGIN in plugin;
 
 export interface SessionOptions extends PluginOptions {
   root: string;
@@ -137,7 +140,8 @@ export async function createSession(options: SessionOptions): Promise<Session> {
         for (const f of project.config.setupFiles) if (f !== SETUP_FILE) files.add(f);
         for (const f of [project.config.globalSetup ?? []].flat()) files.add(f);
       }
-      return [...files].filter((f) => isAbsolute(f) && existsSync(f)).sort();
+      // Keep missing paths so select-tests can detect a newly created Wrangler file.
+      return [...files].filter(isAbsolute).sort();
     },
 
     async testFiles() {
@@ -217,7 +221,14 @@ export async function createSession(options: SessionOptions): Promise<Session> {
         await vitest.globTestSpecifications();
         return { status: 'Timeout', timeoutCause: 'time', killedBy: [], durationMs };
       }
-      return { ...classifyRun(report(outcome, options.root, previousModules, startedModules, testIds, observed, idOf)), durationMs };
+      // A test outside the selection may only fail because another test changed
+      // shared state. Credit the file, keeping this kill out of per-test comparisons.
+      const selected = wholeFile && !isStatic ? new Set(testIds) : undefined;
+      const killerId = (test: TestCase) => {
+        const id = idOf(test);
+        return selected && !selected.has(id) ? relative(options.root, test.module.moduleId) : id;
+      };
+      return { ...classifyRun(report(outcome, options.root, previousModules, startedModules, testIds, observed, killerId)), durationMs };
     },
 
     async close() {
@@ -243,7 +254,7 @@ async function start(options: SessionOptions, registry: MutantRegistry): Promise
         return this.resolve(runtime.setup, runtime.importer, { skipSelf: true });
       },
     },
-    mutatorPlugin(registry, options),
+    Object.assign(mutatorPlugin(registry, options), { [SESSION_PLUGIN]: true }),
   ];
   const vitest = await createVitest(
     'test',
@@ -291,7 +302,7 @@ async function start(options: SessionOptions, registry: MutantRegistry): Promise
     }
   }
   // A project without the plugins would run the original code: its tests could never kill a mutant.
-  const bare = vitest.projects.filter((project) => Object.values(project.vite.environments).some((env) => !env.plugins.some((plugin) => plugin.name === INSTRUMENT_PLUGIN)));
+  const bare = vitest.projects.filter((project) => Object.values(project.vite.environments).some((env) => !env.plugins.some(isSessionPlugin)));
   if (bare.length > 0) {
     await closeQuietly(vitest);
     throw new RunnerSetupError(`mutator: cannot instrument the Vitest project${bare.length > 1 ? 's' : ''} ${bare.map((project) => `"${project.name}"`).join(', ')}: ${bare.length > 1 ? 'their' : 'its'} Vite server started without mutator's plugins. Projects added at run time (\`injectTestProjects\`) are not supported.`);
@@ -344,7 +355,7 @@ function attachToProjects(rootConfig: object, plugins: () => Plugin[]): void {
 
 function installProjectPlugins(config: ResolvedPlugins, plugins: () => Plugin[]): void {
   // Projects can share a server with the root or with each other.
-  if (config.plugins.some((plugin) => plugin.name === INSTRUMENT_PLUGIN)) return;
+  if (config.plugins.some(isSessionPlugin)) return;
   const fresh = plugins();
   // Where Vite puts a project's own `enforce: 'pre'` plugins: before its resolver and TypeScript transform.
   const insert = (list: readonly Plugin[]) => (list as Plugin[]).splice(list.findLastIndex((plugin) => plugin.enforce === 'pre') + 1, 0, ...fresh);

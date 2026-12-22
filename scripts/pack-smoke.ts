@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { fixtureGit } from '../packages/cli/test/fixture-git.ts';
 import { readSnapshot } from '../packages/cli/src/snapshot.ts';
+import { loadWarmSnapshot, SnapshotError } from '../packages/cli/src/reuse.ts';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -151,8 +152,17 @@ try {
   const vitest4 = app('vitest-4', 'packages/vitest/test/fixtures/multi-project', ['src', 'test', 'vitest.config.ts'], {
     '@mizchi/mutator': mutator, vitest: '4.0.18',
   }, 'allowBuilds:\n  esbuild: false\n');
+  // Only the first test covers the mutation. The second depends on its state.
+  writeFileSync(join(vitest4, 'src/state.ts'), 'export function increment(n: number) { return n + 1 }');
+  writeFileSync(join(vitest4, 'test/state.test.ts'), `
+    import { expect, test } from 'vitest';
+    import { increment } from '../src/state.ts';
+    let state = 0;
+    test('prepare', () => { state = increment(1); });
+    test('read', () => { expect(state).toBe(2); });
+  `);
   cli(vitest4, ['-j', '1', '--no-typecheck', '--kill-matrix']);
-  assertKills(vitest4, ['[unit] add', '[integration] add', '[unit] limit', '[integration] limit']);
+  assertKills(vitest4, ['[unit] add', '[integration] add', '[unit] limit', '[integration] limit', 'test/state.test.ts']);
 
   // Use the CLI installed with Vitest 5 so a setup file resolving the adapter's
   // peer instead of the project's Vitest 4 will fail.
@@ -168,6 +178,10 @@ try {
   const wrangler = join(workers, 'wrangler.jsonc');
   writeFileSync(wrangler, JSON.stringify({ ...json(wrangler), vars: { COUNT: '4' } }));
   assert.match(runWorkers().stdout, /Survived\s+n \+ 1 -> n - 1/);
+  const warm = () => loadWarmSnapshot({ root: workers, typecheck: false });
+  assert(await warm());
+  writeFileSync(join(workers, 'wrangler.toml'), 'name = "new-worker"\n');
+  await assert.rejects(warm, SnapshotError);
 
   // Check what actually shipped, and that init-skill copies it faithfully and is idempotent.
   const installed = join(basic, 'node_modules', '@mizchi', 'mutator', 'skills');
