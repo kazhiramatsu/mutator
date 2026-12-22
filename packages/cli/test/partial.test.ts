@@ -288,13 +288,13 @@ describe('--since runs the diff only', { timeout: 60_000 }, () => {
     }
   });
 
-  test('upgrading from 0.0.19 rechecks removed detectors without reusing old verdicts', async () => {
+  test.each(['0.0.19', '0.0.20'])('upgrading from %s rechecks removed detectors without reusing old verdicts', async (toolVersion) => {
     const { root, first } = await setup('since-upgrade');
     try {
       const path = join(root, '.mutator/snapshot.json');
       const legacy = () => {
         const old = JSON.parse(readFileSync(path, 'utf8'));
-        writeFileSync(path, JSON.stringify({ ...old, toolVersion: '0.0.19' }));
+        writeFileSync(path, JSON.stringify({ ...old, toolVersion }));
       };
       legacy();
       const removed = 'test/a.test.ts#isPositive';
@@ -311,6 +311,23 @@ describe('--since runs the diff only', { timeout: 60_000 }, () => {
       legacy();
       const again = await runMutation(options);
       expect(again.regressions).toEqual(report.regressions);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test('a detector removed after the upgrade is noticed, although the first run left its mutants pending', async () => {
+    const { root, first } = await setup('since-upgrade-later');
+    try {
+      const path = join(root, '.mutator/snapshot.json');
+      writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), toolVersion: '0.0.20' }));
+      const removed = 'test/a.test.ts#isPositive';
+      const orphaned = first.entries.filter(e => e.status === 'Killed' && e.killedBy.length && e.killedBy.every(t => t === removed));
+      expect(orphaned.length).toBeGreaterThan(0);
+      const options = { root, concurrency: 1, since: 'HEAD', weakMutation: false, snapshotPath: path };
+      expect((await runMutation(options)).executed).toBe(0);
+      edit(root, 'test/a.test.ts', "test('isPositive', () => {\n  expect(isPositive(1)).toBe(true);\n  expect(isPositive(NEGATIVE)).toBe(false);\n});\n", '');
+      const report = await runMutation(options);
+      expect(report.entries.filter(e => e.focus === 'recheck').map(e => e.mutant.key).sort()).toEqual(orphaned.map(e => e.mutant.key).sort());
+      expect(report.regressions?.length).toBeGreaterThan(0);
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 

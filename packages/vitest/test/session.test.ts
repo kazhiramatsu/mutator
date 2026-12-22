@@ -370,6 +370,21 @@ describe('process hygiene', () => {
       await session.close();
     }
   });
+
+  test('synchronous tests report while they run: they do not look stuck', { timeout: 60_000 }, async () => {
+    const syncRoot = fileURLToPath(new URL('./fixtures/sync', import.meta.url));
+    const session = await createSession({ root: syncRoot, include: (file) => file.includes('/sync/src/') });
+    try {
+      expect((await session.dryRun()).failed).toEqual([]);
+      const survivor = session.mutants().find((m) => m.original === 'n / 2' && m.replacement === 'n * 2')!;
+      const steps = Array.from({ length: 10 }, (_, i) => `test/half.test.ts#step ${i + 1}`);
+      // 5 s of tests, 500 ms each.
+      const result = await session.runMutant(survivor.key, steps, { timeoutMs: 40_000, stallMs: 4000 });
+      expect(result.status).toBe('Survived');
+    } finally {
+      await session.close();
+    }
+  });
 });
 
 describe('excludesTestFile', () => {

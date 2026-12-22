@@ -225,6 +225,23 @@ if (ns.collect) {
   trackEnvironment();
 }
 
+// Vitest goes from one synchronous test to the next without returning to the event loop. A report
+// larger than the socket to the main process takes at once (64 KB on macOS, the skipped tests of a
+// file with about 650) is then sent only in part, all later ones wait behind it, and the main
+// process takes a long run for a stuck one. Let the loop run between two tests now and then. The
+// dry run does so too: a test that does not bear it fails there, not under a mutant.
+const TURN_INTERVAL_MS = 500;
+// The originals, before a test fakes them.
+const { setTimeout: schedule } = globalThis;
+const now = performance.now.bind(performance);
+let lastTurn = now();
+
+afterEach(async () => {
+  if (now() - lastTurn < TURN_INTERVAL_MS) return;
+  await new Promise<void>((resolve) => { schedule(resolve, 0); });
+  lastTurn = now();
+});
+
 // Once a test fails under an active mutant it is killed: skip the rest of this
 // file inside the worker (the main process can only cancel between files).
 let killed = false;
