@@ -166,6 +166,23 @@ export function parseAcceptCli(argv: string[]) {
   }
 }
 
+/** What `merge-reports` can still decide; the other options belong to the runs it merges. */
+const MERGE_OPTIONS = ['root', 'config-file', 'reporter', 'report-dir', 'threshold-break', 'fail-on-survived', 'critical', 'help'];
+
+/** `mutator merge-reports [<dir>] [options]`: where the shards' reports are, and the options of the reports and the gate. */
+export function parseMergeCli(argv: string[]) {
+  let parsed;
+  try {
+    parsed = parseArgs({ args: argv, options: OPTIONS, allowPositionals: true, allowNegative: true });
+  } catch (error) {
+    throw new ConfigError(`merge-reports: ${(error as Error).message}`);
+  }
+  if (parsed.positionals.length > 1) throw new ConfigError('merge-reports: give one directory');
+  const unused = Object.keys(parsed.values).filter((name) => !MERGE_OPTIONS.includes(name));
+  if (unused.length > 0) throw new ConfigError(`merge-reports: ${unused.map((name) => `--${name}`).join(', ')} applies to the shards' runs, not to the merge`);
+  return { dir: parsed.positionals[0], values: parsed.values as CliValues };
+}
+
 export const SKIPPED_FORMATS = ['text', 'json'] as const;
 
 /** `mutator skipped [--format text|json] [options]`. */
@@ -211,7 +228,8 @@ export async function resolveOptions(argv: string[], cwd: string): Promise<Resol
   return resolveValues(parseCli(argv), cwd);
 }
 
-export async function resolveValues(values: CliValues, cwd: string): Promise<ResolvedOptions> {
+/** `ignoreShard`: a shard in the config file belongs to the runs, not to their merge. */
+export async function resolveValues(values: CliValues, cwd: string, { ignoreShard = false } = {}): Promise<ResolvedOptions> {
   const root = resolve(cwd, values.root ?? '.');
   const cli = cliConfig(values, cwd);
   const loaded = await loadConfig(root, values['config-file'] && resolve(cwd, values['config-file']));
@@ -219,7 +237,7 @@ export async function resolveValues(values: CliValues, cwd: string): Promise<Res
   const config: MutatorConfig = { ...file, ...cli, thresholds: { ...file.thresholds, ...cli.thresholds } };
   const thresholds = { ...DEFAULT_THRESHOLDS, ...config.thresholds };
   let shard: Shard | undefined;
-  try { shard = config.shard === undefined ? undefined : parseShard(config.shard); }
+  try { shard = config.shard === undefined || ignoreShard ? undefined : parseShard(config.shard); }
   catch (error) { throw new ConfigError(`--${(error as Error).message}`); }
 
   const { arid } = config;

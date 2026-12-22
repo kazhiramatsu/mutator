@@ -1,21 +1,22 @@
 #!/usr/bin/env node
-import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { isAbsolute, join, resolve } from 'node:path';
 import { RunnerSetupError, relativePath as relative } from '@mizchi/mutator-core';
 import { formatAgentReport } from './agent-report.ts';
 import { ACCEPTED_FILE, acceptMutants, readAccepted, readAcceptedFiles } from './accepted.ts';
+import { BLOB_FILE, mergeReports, writeBlob } from './blob.ts';
 import { ConfigError } from './config.ts';
 import { criticalMutants } from './critical.ts';
 import { qualityGate } from './gate.ts';
 import { DEFAULT_SKILL_DIR, initSkills, shippedSkills } from './init-skill.ts';
 import { formatHtml, formatMutationTestingJson } from './mte-report.ts';
-import { parseAcceptCli, parseCli, parseInitSkillCli, parseSelectCli, parseSkippedCli, resolveValues } from './options.ts';
+import { type ResolvedOptions, parseAcceptCli, parseCli, parseInitSkillCli, parseMergeCli, parseSelectCli, parseSkippedCli, resolveValues } from './options.ts';
 import { formatSkipped, listSkipped } from './skipped.ts';
 import { terminalProgress } from './progress.ts';
 import { formatAnnotations, formatSummary, oneLine } from './report.ts';
 import { SnapshotError } from './reuse.ts';
-import { BaselineError, listMutants, runMutation } from './run.ts';
+import { BaselineError, type Report, listMutants, runMutation } from './run.ts';
 import { selectTestsSince } from './select-tests.ts';
 import { reapOrphans, recordProcesses } from './orphans.ts';
 import { stopDescendantsOnTermination } from './terminate.ts';
@@ -29,6 +30,8 @@ const USAGE = `usage: mutator [options]
                        the changed functions, other tests covering them, then changed test files
        mutator skipped [--format text|json]   list the candidates skip rules removed (duplicates,
                        subsumed call removals, ...) with the rule and the mutant that justifies each; runs no test
+       mutator merge-reports [<dir>] [options]   one report, score and quality gate from the blob
+                       reports of all shards of a run, found below <dir> (default: the report directory)
        mutator init-skill [--dir <dir>] [--force]   copy the agent skills shipped with mutator
                        (${shippedSkills().join(', ')}) into <dir>/<skill>/ (default dir:
                        ${DEFAULT_SKILL_DIR}); --force overwrites copies that differ from the shipped ones
@@ -78,8 +81,9 @@ const USAGE = `usage: mutator [options]
   --only <key>         run and report only this mutant (key: the id in mutation.json), repeatable
   --reporter <name>    text (default), json, html, agent (JSON for coding agents, on stdout),
                        simplify (code no test observes the removal of: it may be unnecessary;
-                       no effect on the score or the gate); repeatable
-  --report-dir <dir>   where json/html reports go (default: <root>/.mutator/report)
+                       no effect on the score or the gate), blob (what mutator merge-reports
+                       reads); repeatable
+  --report-dir <dir>   where json/html/blob reports go (default: <root>/.mutator/report)
   --threshold-break <n>  exit 2 when the mutation score (%) is below n
   --fail-on-survived   exit 2 when a mutant survives
   --critical <glob>    critical sources, repeatable: exit 2 on any undetected mutant there
@@ -115,6 +119,7 @@ try {
     await skippedCommand(process.argv.slice(3));
     await exit(0);
   }
+  if (process.argv[2] === 'merge-reports') await mergeReportsCommand(process.argv.slice(3));
   if (process.argv[2] === 'init-skill') {
     initSkillCommand(process.argv.slice(3));
     await exit(0);
@@ -139,8 +144,9 @@ try {
     process.once('disconnect', () => process.kill(process.pid, 'SIGTERM'));
   }
   const options = await resolveValues(values, process.cwd());
-  const { reporters } = options;
   const root = realpathSync.native(options.root);
+  // A run that fails must not leave the blob of an earlier one (a restored cache) to be merged.
+  if (options.reporters.has('blob')) rmSync(join(options.reportDir, BLOB_FILE), { force: true });
   // Workers a killed run (SIGKILL) left spinning; then record this run's, for the next one.
   // In the CLI process only: tests run it as a child process, never with mutated code.
   const processes = join(root, '.mutator');
@@ -157,37 +163,7 @@ try {
     log: (message) => console.error(message),
     ...terminal,
   });
-  const critical = criticalMutants(report.entries, root, options.critical);
-  if (critical.length > 0) report.criticalMutants = critical;
-  if (reporters.has('text')) console.log(formatSummary(report, root, options.thresholds));
-  if (reporters.has('simplify')) console.log(`${reporters.has('text') ? '\n' : ''}${formatSimplify(simplifyCandidates(report, root))}`);
-  if (reporters.has('agent')) console.log(JSON.stringify(formatAgentReport(report, root), null, watchChild ? undefined : 2));
-  if (reporters.has('json') || reporters.has('html')) {
-    mkdirSync(options.reportDir, { recursive: true });
-    if (watchChild) {
-      const dir = realpathSync.native(options.reportDir);
-      process.send?.([
-        ...(reporters.has('json') ? [join(dir, 'mutation.json')] : []),
-        ...(reporters.has('html') ? [join(dir, 'index.html')] : []),
-      ]);
-    }
-    const json = formatMutationTestingJson(report, root, options.thresholds);
-    if (reporters.has('json')) writeFileSync(join(options.reportDir, 'mutation.json'), JSON.stringify(json));
-    if (reporters.has('html')) writeFileSync(join(options.reportDir, 'index.html'), formatHtml(json));
-    console.error(`report written to ${options.reportDir}`);
-  }
-  // The agent reporter's stdout must stay one JSON document.
-  if (process.env.GITHUB_ACTIONS && !reporters.has('agent')) {
-    const annotations = formatAnnotations(report, root);
-    if (annotations) console.log(annotations);
-  }
-  if (report.unknownKeys) {
-    console.error(`--only: no mutant with key ${report.unknownKeys.join(', ')}`);
-    await exit(1);
-  }
-  const failures = qualityGate(report, options);
-  for (const failure of failures) console.error(`quality gate failed: ${failure}`);
-  await exit(failures.length > 0 ? 2 : 0);
+  await publish(report, root, options, { watchChild: Boolean(watchChild), annotate: true });
 } catch (error) {
   if (error instanceof ConfigError) {
     console.error(`${error.message}\n\nrun \`mutator --help\` for usage`);
@@ -206,6 +182,63 @@ try {
     await exit(4);
   }
   throw error;
+}
+
+/** Runs the reporters and the quality gate, and exits with the verdict. */
+async function publish(report: Report, root: string, options: ResolvedOptions, { watchChild, annotate }: { watchChild: boolean; annotate: boolean }): Promise<never> {
+  const { reporters } = options;
+  const critical = criticalMutants(report.entries, root, options.critical);
+  if (critical.length > 0) report.criticalMutants = critical;
+  if (reporters.has('text')) console.log(formatSummary(report, root, options.thresholds));
+  if (reporters.has('simplify')) console.log(`${reporters.has('text') ? '\n' : ''}${formatSimplify(simplifyCandidates(report, root))}`);
+  if (reporters.has('agent')) console.log(JSON.stringify(formatAgentReport(report, root), null, watchChild ? undefined : 2));
+  if (reporters.has('json') || reporters.has('html') || reporters.has('blob')) {
+    mkdirSync(options.reportDir, { recursive: true });
+    if (watchChild) {
+      const dir = realpathSync.native(options.reportDir);
+      process.send?.([
+        ...(reporters.has('json') ? [join(dir, 'mutation.json')] : []),
+        ...(reporters.has('html') ? [join(dir, 'index.html')] : []),
+        ...(reporters.has('blob') ? [join(dir, BLOB_FILE)] : []),
+      ]);
+    }
+    if (reporters.has('json') || reporters.has('html')) {
+      const json = formatMutationTestingJson(report, root, options.thresholds);
+      if (reporters.has('json')) writeFileSync(join(options.reportDir, 'mutation.json'), JSON.stringify(json));
+      if (reporters.has('html')) writeFileSync(join(options.reportDir, 'index.html'), formatHtml(json));
+    }
+    if (reporters.has('blob')) writeBlob(options.reportDir, report, root);
+    console.error(`report written to ${options.reportDir}`);
+  }
+  // The agent reporter's stdout must stay one JSON document.
+  if (annotate && process.env.GITHUB_ACTIONS && !reporters.has('agent')) {
+    const annotations = formatAnnotations(report, root);
+    if (annotations) console.log(annotations);
+  }
+  if (report.unknownKeys) {
+    console.error(`--only: no mutant with key ${report.unknownKeys.join(', ')}`);
+    await exit(1);
+  }
+  const failures = qualityGate(report, options);
+  for (const failure of failures) console.error(`quality gate failed: ${failure}`);
+  return exit(failures.length > 0 ? 2 : 0);
+}
+
+/** `mutator merge-reports [<dir>]`: the reporters and the quality gate over all shards of a run. */
+async function mergeReportsCommand(argv: string[]): Promise<void> {
+  const { dir, values } = parseMergeCli(argv);
+  if (values.help) {
+    console.log(USAGE);
+    await exit(0);
+  }
+  const options = await resolveValues(values, process.cwd(), { ignoreShard: true });
+  const root = realpathSync.native(options.root);
+  const report = mergeReports(dir === undefined ? options.reportDir : resolve(dir), root);
+  // A config shared with the shards may name it: the merged report is not one more of them.
+  options.reporters.delete('blob');
+  if (options.reporters.size === 0) options.reporters.add('text');
+  // The shards have printed the annotations of their mutants.
+  await publish(report, root, options, { watchChild: false, annotate: false });
 }
 
 /**

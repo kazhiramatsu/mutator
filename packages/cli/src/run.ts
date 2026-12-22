@@ -19,7 +19,7 @@ import {
 } from '@mizchi/mutator-core';
 import { applyAcceptance, staleJudge } from './accepted.ts';
 import { formatBaselineFailure } from './baseline.ts';
-import { type Shard, ownsMutant, validateShard } from './ci-shard.ts';
+import { type Shard, keysHash, ownsMutant, validateShard } from './ci-shard.ts';
 import { Checkpoint } from './checkpoint.ts';
 import { ConfigError } from './config.ts';
 import type { MutationProgress } from './progress.ts';
@@ -27,7 +27,7 @@ import type { RunEstimate } from './estimate.ts';
 import { type SpawningTest, childProcessReach, isFile, possiblyInChildProcess } from './child-process.ts';
 import { type CliSnapshot, type MergedDryRun, mergeDryRun, planDryRun, testFileHashes } from './coverage-cache.ts';
 import { executeJobs } from './execute.ts';
-import { changedFiles } from './git.ts';
+import { changedFiles, mergeBase, runGit } from './git.ts';
 import { type KillMatrixAnalysis, analyzeKillMatrix } from './kill-matrix.ts';
 import type { PluginSpec } from './plugins.ts';
 import { SNAPSHOT_VERSION, buildSnapshot, environmentFiles, environmentHash, legacyComparison, mutationSettings } from './reuse.ts';
@@ -158,12 +158,20 @@ export interface ReportEntry {
   reason?: ResultReason;
   /** Undetected but accepted (mutator.accepted.json), with the recorded reason; the status is then `Ignored`. */
   accepted?: string;
+  /** With `accepted`: the verdict that `Ignored` replaces. */
+  acceptedFrom?: MutantStatus;
   /** Killed without early exit (--kill-matrix): `killedBy` lists every covering test that fails. */
   matrix?: true;
 }
 
 export interface Report {
   shard?: Shard;
+  /** Hash of the sources, tests, settings, selection and accepted mutants: the same in all shards of a run. */
+  fingerprint?: string;
+  /** Hash of every mutant's key, before sharding. */
+  allMutants?: string;
+  /** Content hashes of the test files and of the helpers they are known to import: a cache can know more of these than another shard's. */
+  testInputs?: Record<string, string>;
   /** Estimate made after baseline and type checking, before mutant execution. */
   estimate?: RunEstimate;
   entries: ReportEntry[];
@@ -484,6 +492,14 @@ export async function runMutation(options: RunOptions): Promise<Report> {
     const noCoverage = merged.tests.length > 0 && assigned.length > 0 && !reached;
     return {
       ...(shard ? { shard } : {}),
+      fingerprint: hash(JSON.stringify([
+        SNAPSHOT_VERSION, envHash, options.weakMutation ?? true, killMatrix, options.typecheck ?? 'auto', options.mutantsPerLine,
+        diffFiles && runGit(root, ['rev-parse', `${mergeBase(root, options.since!)}^{tree}`]), touched && [...touched].sort(), [...(options.only ?? [])].sort(), [...(options.accepted ?? [])].sort(),
+        committedTree(root), Object.entries(sourceHashes).sort(), [...testFileList].sort(),
+      ])),
+      allMutants: keysHash(mutants),
+      // Without the environment variables that tests read: some differ between the jobs of one run.
+      testInputs: testFileHashes(root, [...new Set([...testFileList, ...[...merged.deps.values()].flat()])].filter((file) => !mutated.has(file)).sort(), {}, mutated),
       estimate,
       entries: final,
       executed,
@@ -552,4 +568,13 @@ export async function listMutants(options: RunOptions): Promise<Mutant[]> {
   const root = realpathSync.native(resolve(options.root));
   const { files, instrumentOptions } = await resolveSetup(root, options, options.log ?? (() => {}));
   return collectSources(root, files, instrumentOptions).mutants;
+}
+
+/** The files of the commit that is checked out; undefined outside a Git repository. */
+function committedTree(root: string): string | undefined {
+  try {
+    return runGit(root, ['rev-parse', 'HEAD^{tree}']).trim();
+  } catch {
+    return undefined;
+  }
 }

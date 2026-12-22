@@ -33,7 +33,7 @@ export default defineConfig({
 | `scope` | `--scope node\|scope` | diff granularity: changed nodes (default) or whole enclosing functions |
 | `maxWorkers` | `--max-workers <n>` | total active test workers for this invocation, shared across mutant sessions and applied to the baseline |
 | `concurrency` | `-j, --concurrency <n>` | parallel test-runner sessions (default: half the CPUs) |
-| `shard` | `--shard <index/count>` | CI partition of mutant keys, e.g. `1/4`; independent snapshots and default report directories, scores and gates cover this shard |
+| `shard` | `--shard <index/count>` | CI partition of mutant keys, e.g. `1/4`; independent snapshots and default report directories, scores and gates cover this shard (`mutator merge-reports` covers all, from their `blob` reports) |
 | `runner` | `--runner <name>` | `vitest`, `jest`, `bun`, `playwright`; `auto` selects Vitest/Jest/Bun only; set `playwright` explicitly for slower browser E2E mutation runs |
 | `vitestConfig` | `--config <file>` | Vitest config file |
 | `jestConfig` | `--jest-config <file>` | Jest config file (implies the Jest runner) |
@@ -43,8 +43,8 @@ export default defineConfig({
 | `arid` | `--no-arid`, `--arid-callee <pattern>` | logging-only code is reported `Ignored` and not run (defaults: `console.*`, `logger.*`, `log.*`, `*.debug`, `*.trace`, `debug`); `false` runs it; `{ callees }` and `--arid-callee` replace the defaults, a plugin's `aridCallees` adds to them ([plugins.md](plugins.md)) |
 | `experimentalCallgraph` | `--experimental-callgraph` | after edits, re-run only survivors connected to changed code in a static call graph (faster, can miss effects through tests) |
 | `fullDryRun` | `--full-dry-run` | collect every test file, bypassing both cached coverage and related-test discovery for a new explicit include scope (also useful after editing a test helper with Jest) |
-| `reporters` | `--reporter <name>` | `text` (default), `json`, `html`, `agent`, `simplify`; repeatable |
-| `reportDir` | `--report-dir <dir>` | where `json` / `html` go (default `.mutator/report`) |
+| `reporters` | `--reporter <name>` | `text` (default), `json`, `html`, `agent`, `simplify`, `blob`; repeatable |
+| `reportDir` | `--report-dir <dir>` | where `json` / `html` / `blob` go (default `.mutator/report`) |
 | `thresholds` | `--threshold-break <n>` | percentages: `high` (default 80) and `low` (default 60, at most `high`) label the score; below `break` (default none) the run exits 2 |
 | `failOnSurvived` | `--fail-on-survived` | exit 2 when any mutant survives |
 | `typecheck` | `--[no-]typecheck` | type-check mutants with the project's TypeScript first (without it, its `tsrs` or the one Vite+ brings, then Bun's checker); ill-typed ones are `CompileError` and not run (default `auto`) |

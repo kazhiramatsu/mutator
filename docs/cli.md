@@ -79,7 +79,14 @@ pnpm exec mutator --shard 1/4 -j 2
 
 Mutant keys are assigned by a stable hash, independently of test timings, execution order and cached results. Every mutant belongs to exactly one shard. All shards must use the same commit, options and shard count. `--since`, `--only`, `--mutants-per-line`, `--time-budget` and `--kill-matrix` still apply; sampling is computed before sharding. Each shard collects its baseline and type-checks only its assigned mutants. Its default snapshots and reports are separate (`.mutator/scopes/*-shard-1-of-4.json` and `.mutator/report/shard-1-of-4/`), and it does not overwrite the unsharded snapshot. Give each shard a different path if you override report or snapshot paths.
 
-Scores, thresholds and kill-matrix statistics cover each shard separately; `--fail-on-survived` and critical-region gates compose across the jobs. This does not produce a merged global score. Use a matrix with `fail-fast: false` so every shard can finish and upload its report. See the [GitHub Actions matrix example](github-action.md#shard-the-workflow).
+Scores, thresholds and kill-matrix statistics cover each shard separately; `--fail-on-survived` and critical-region gates compose across the jobs. Use a matrix with `fail-fast: false` so every shard can finish and upload its report. For a score over the whole run, write a `blob` report in every shard and merge them:
+
+```sh
+pnpm exec mutator --shard 1/4 --reporter blob      # each shard; writes .mutator/report/shard-1-of-4/blob.json
+pnpm exec mutator merge-reports --reporter html --threshold-break 80
+```
+
+`merge-reports [<dir>]` reads every `blob.json` below `<dir>` (default: the report directory, `.mutator/report`) and runs the reporters and the quality gate over all shards, with the exit codes of a normal run. It takes the options for reports and gates, and refuses those that select or run mutants. It runs no test, but needs the checkout and the mutator version the shards used. A missing shard is an error. So are shards that differ in their commit, sources, test files, accepted mutants, `--since` base (with `--include-test-changes`) or the options that select or judge mutants. It does not compare `--time-budget`, or the environment variables and files that tests read. Collect the blobs of each run in a directory of its own. A `thresholds.break` in the config file applies in the shards too; pass them `--threshold-break 0` to judge only the merged score. See the [GitHub Actions matrix example](github-action.md#shard-the-workflow).
 
 ## Limit the work per run
 

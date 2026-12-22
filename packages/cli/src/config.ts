@@ -5,7 +5,7 @@ import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseShard } from './ci-shard.ts';
 
-export type Reporter = 'text' | 'json' | 'html' | 'agent' | 'simplify';
+export type Reporter = 'text' | 'json' | 'html' | 'agent' | 'simplify' | 'blob';
 
 export interface Thresholds {
   /** Score (%) at or above which the result is "high". */
@@ -128,7 +128,7 @@ const properties = {
   },
   experimentalCallgraph: { description: 'Re-run only survivors connected to changed code in the static call graph.', type: 'boolean' },
   fullDryRun: { description: 'Collect coverage from every test file.', type: 'boolean' },
-  reporters: { description: 'Reporters to run.', type: 'array', items: { enum: ['text', 'json', 'html', 'agent', 'simplify'] } },
+  reporters: { description: 'Reporters to run.', type: 'array', items: { enum: ['text', 'json', 'html', 'agent', 'simplify', 'blob'] } },
   reportDir: { description: 'Where json/html reports go, relative to the root.', type: 'string' },
   thresholds: {
     description: 'Mutation score thresholds in percent.',
