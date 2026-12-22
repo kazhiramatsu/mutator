@@ -2,7 +2,7 @@
 // CLI can orchestrate dry runs and mutant runs without knowing the runner, plus
 // the small helpers every adapter needs to produce the same results.
 import { hash } from './hash.ts';
-import type { InstrumentOptions, Mutant, MutantStatus, RunErrorReason, TestInfo } from './types.ts';
+import type { InstrumentOptions, KillAttribution, Mutant, MutantStatus, RunErrorReason, TestInfo } from './types.ts';
 
 /** Where a test lives; task ids are deterministic so the index can be shared between sessions. */
 export interface TestLocation {
@@ -77,6 +77,8 @@ export interface RunMutantOptions {
 export interface MutantRunResult {
   status: Extract<MutantStatus, 'Killed' | 'Survived' | 'Timeout' | 'RuntimeError'>;
   killedBy: string[];
+  /** Required for Killed verdicts that include any whole-file failures or load errors. */
+  attribution?: KillAttribution;
   durationMs: number;
   /**
    * Why a run is a Timeout. `hitLimit`: instrumented code exceeded its hit limit, which proves

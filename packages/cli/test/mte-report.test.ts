@@ -55,6 +55,17 @@ const report: Report = {
 describe('formatMutationTestingJson', () => {
   const json = formatMutationTestingJson(report, root);
 
+  test('only named tests can appear as test IDs in an MTE report', () => {
+    const attribution = { tests: ['add.test.ts#sums'], files: ['add.test.ts#other.ts'], loadErrors: ['broken.ts'] };
+    const entries = [
+      entry('add.ts', 'mixed', 'Killed', { attribution, killedBy: [...attribution.tests, ...attribution.files, ...attribution.loadErrors] }),
+      entry('add.ts', 'error', 'RuntimeError', { killedBy: ['broken.ts'] }),
+    ];
+    const mixed = formatMutationTestingJson({ ...report, entries }, root);
+    expect(mixed.files['add.ts']!.mutants.map(m => m.killedBy)).toEqual([attribution.tests, []]);
+    expect(Object.keys(mixed.testFiles)).toEqual(['add.test.ts']);
+  });
+
   test('validates against the published mutation-testing-report-schema', () => {
     const ajv = new Ajv({ strict: false, validateFormats: false });
     const validate = ajv.compile(schema);

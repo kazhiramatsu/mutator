@@ -6,10 +6,17 @@ import type { MergedDryRun } from './coverage-cache.ts';
 import type { ReportEntry } from './run.ts';
 import { type TypecheckResult, typeErrorReason } from './typecheck.ts';
 
+/** Carry the flat list and its optional disambiguation together across report and cache boundaries. */
+export function failuresOf({ status, killedBy, attribution }: Pick<MutantResult, 'status' | 'killedBy' | 'attribution'>, matrix = false) {
+  if (attribution) return { killedBy, attribution };
+  return matrix && status === 'Killed' ? { killedBy, matrix: true as const } : { killedBy };
+}
+
 /** The snapshot's result for a report entry. `coveredBy` overrides the entry's (an ignored mutant keeps none). */
 export function resultOf(entry: ReportEntry, extra: { durationMs?: number; coveredBy?: string[] } = {}): MutantResult {
   return {
     ...toResult(entry.mutant, entry.status, entry.killedBy, extra.coveredBy ?? entry.coveredBy, extra.durationMs),
+    ...(entry.attribution ? { attribution: entry.attribution } : {}),
     ...(entry.reason ? { reason: entry.reason } : {}),
     ...(entry.matrix ? { matrix: true as const } : {}),
   };
@@ -96,7 +103,7 @@ export function classifyPlan(entries: readonly PlanEntry[], coverage: MergedDryR
           tally.hold(index, { mutant, status: 'NoCoverage', source: 'reuse', killedBy: [], coveredBy });
           break;
         }
-        tally.settle(index, { mutant, status: result.status, source: 'reuse', killedBy: result.killedBy, coveredBy, ...(result.reason ? { reason: result.reason } : {}), ...(result.matrix ? { matrix: true as const } : {}) }, { ...result, coveredBy });
+        tally.settle(index, { mutant, status: result.status, source: 'reuse', ...failuresOf(result, result.matrix), coveredBy, ...(result.reason ? { reason: result.reason } : {}) }, { ...result, coveredBy });
         break;
       }
       case 'run':

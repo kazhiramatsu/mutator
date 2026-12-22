@@ -1,7 +1,7 @@
 // Splits long mutant runs into per-test-file shards so idle sessions can share them.
 // A mutant that loads with a widely imported module (a static mutant) must run every
 // test file that imported it; on one single-worker session that is the slowest job of a run.
-import { type MutantRunResult, testFileOf } from '@mizchi/mutator-core';
+import { type MutantRunResult, killingTests, testFileOf } from '@mizchi/mutator-core';
 
 /**
  * Tests grouped by test file (in order of first appearance, so likely killers stay first)
@@ -105,5 +105,14 @@ export async function runSharded<J extends ShardedJob>(input: {
 function combine(outcomes: readonly MutantRunResult[]): MutantRunResult {
   const status = outcomes.some((o) => o.status === 'Killed') ? 'Killed' : outcomes.some((o) => o.status === 'RuntimeError') ? 'RuntimeError' : 'Survived';
   const reason = status === 'RuntimeError' ? outcomes.find((o) => o.reason)?.reason : undefined;
-  return { status, killedBy: [...new Set(outcomes.flatMap((o) => o.killedBy))], durationMs: 0, ...(reason ? { reason } : {}) };
+  const collect = (values: (o: MutantRunResult) => readonly string[]) => [...new Set(outcomes.flatMap(values))];
+  const killedBy = collect(o => o.killedBy);
+  if (status === 'Killed' && outcomes.some(o => o.attribution || o.status === 'RuntimeError')) {
+    // A load error on another shard cannot become a detection when the stronger verdict wins.
+    const tests = collect(killingTests);
+    const files = collect(o => o.attribution?.files ?? []);
+    const loadErrors = collect(o => o.status === 'RuntimeError' ? o.killedBy : o.attribution?.loadErrors ?? []);
+    return { status, killedBy, durationMs: 0, attribution: { tests, files, loadErrors } };
+  }
+  return { status, killedBy, durationMs: 0, ...(reason ? { reason } : {}) };
 }

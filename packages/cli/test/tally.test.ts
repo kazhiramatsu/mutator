@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { type Mutant, instrument } from '@mizchi/mutator-core';
 import { Tally, classifyPlan, resultOf } from '../src/tally.ts';
+import { Checkpoint } from '../src/checkpoint.ts';
 
 const mutant = {
   key: 'k1',
@@ -39,6 +40,21 @@ test('the result carries the verdict, the tests, the reason and the matrix flag 
   expect(resultOf({ mutant, status: 'Survived', source: 'static', killedBy: [], coveredBy: ['t1'], reason: 'notInfected' })).toMatchObject({ status: 'Survived', reason: 'notInfected', coveredBy: ['t1'] });
   // An ignored mutant's coverage is not kept.
   expect(resultOf({ mutant, status: 'Ignored', source: 'static', killedBy: [], coveredBy: ['t1'] }, { coveredBy: [] }).coveredBy).toEqual([]);
+});
+
+test('a resumed matrix retries a partial kill while a normal run can restore the named detection', () => {
+  const tests = ['a#k', 'b#t'];
+  const { tally, jobs } = classifyPlan([{ kind: 'run', mutant, tests, isStatic: false, timeoutMs: 5000 }], new Map([[mutant.key, tests]]), undefined, undefined);
+  const checkpoint = new Checkpoint(':memory:', 'inputs');
+  const attribution = { tests: ['a#k'], files: [], loadErrors: ['b'] };
+  try {
+    checkpoint.save(jobs[0]!, { status: 'Killed', killedBy: ['a#k', 'b'], attribution, durationMs: 10 });
+    expect(checkpoint.restore(jobs, tally, true)).toEqual(jobs);
+    expect(tally.results).toEqual([]);
+    expect(checkpoint.restore(jobs, tally, false)).toEqual([]);
+    expect(tally.results[0]?.attribution).toEqual(attribution);
+    expect(tally.results[0]?.matrix).toBeUndefined();
+  } finally { checkpoint.close(); }
 });
 
 test('a skipped mutant is Pending and keeps its coverage for the next run', () => {

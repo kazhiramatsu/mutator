@@ -212,14 +212,25 @@ export type MutantStatus =
   /** Planned for execution but not run (e.g. outside --since); kept for its coverage, never reused. */
   | 'Pending';
 
+/** A Killed verdict with file-level observations. IDs and paths can be identical. */
+export interface KillAttribution {
+  /** Named tests that failed. */
+  tests: string[];
+  /** Test failures attributable only to their file. */
+  files: string[];
+  /** Modules that failed to load alongside the test failures. */
+  loadErrors: string[];
+}
+
 export interface MutantResult {
   key: string;
   file: string;
   scopeId: string;
   scopeHash: string;
   status: MutantStatus;
-  /** Tests that failed with this mutant active. */
+  /** Failure IDs and paths in runner order. For a Killed verdict these are all test IDs unless attribution is present. */
   killedBy: string[];
+  attribution?: KillAttribution;
   /** Tests that executed this mutant during the coverage run. */
   coveredBy: string[];
   durationMs?: number;

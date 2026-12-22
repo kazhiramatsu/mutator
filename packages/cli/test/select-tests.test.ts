@@ -1,10 +1,13 @@
 import { spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { MutantResult } from '@mizchi/mutator-core';
+import { classifyRun, type MutantResult } from '@mizchi/mutator-core';
 import { Ajv } from 'ajv';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import * as mutator from '../src/index.ts';
+import { analyzeKillMatrix } from '../src/kill-matrix.ts';
+import { runSharded } from '../src/shard.ts';
+import { sinceFocus } from '../src/since.ts';
 import { runMutation } from '../src/run.ts';
 import { type Picked, type SelectionInput, selectTests, selectTestsSince, selectionFiles } from '../src/select-tests.ts';
 import { fixtureGit } from './fixture-git.ts';
@@ -46,6 +49,47 @@ const base = (over: Partial<SelectionInput> = {}): SelectionInput => ({
 });
 
 describe('selectTests', () => {
+  test('credits a failing test but not another module that failed to load in the same run', () => {
+    const verdict = classifyRun({
+      selected: new Set([A1]), tests: [{ id: A1, failed: true, messages: ['failed'] }],
+      fileErrors: [{ file: 'test/b.test.ts', message: 'cannot load' }], runErrors: [],
+    });
+    const selection = selectTests(base({ results: [{ ...result('src/a.ts', 'double', 'Killed', [], [A1]), ...verdict, matrix: true }] }));
+    expect(selection.detections).toEqual([{ source: 'src/a.ts', scopeId: 'double', file: 'test/a.test.ts', kills: 1, fullMatrixKills: 0 }]);
+    expect(selectionFiles(selection)).toEqual(['test/a.test.ts']);
+  });
+
+  test('a whole-file failure can have the same path as a collected test ID', () => {
+    const path = 'test/a.test.ts#other.test.ts';
+    const verdict = classifyRun({
+      selected: new Set([B1]), tests: [{ id: B1, fileOnly: path, failed: true, messages: [] }],
+      fileErrors: [], runErrors: [],
+    });
+    const row: MutantResult = { ...result('src/a.ts', 'double', 'Killed', [], []), ...verdict, matrix: true };
+    const selection = selectTests(base({ tests: [{ id: path }], testFiles: { [path]: 'h', 'test/a.test.ts': 'h' }, results: [row] }));
+    expect(selection.detections).toEqual([{ source: 'src/a.ts', scopeId: 'double', file: path, kills: 1, fullMatrixKills: 0 }]);
+    expect(selection.killers).toEqual([]);
+    expect(analyzeKillMatrix([row], [path])).toMatchObject({ mutants: { full: 0, incomplete: 1 }, observations: [{ test: path, kills: 0 }] });
+    expect(sinceFocus(new Set(), [row], [{ id: path }]).get(row.key)).toBe('recheck');
+  });
+
+  test('matrix shards retain both kinds of detection and exclude the shard that could not load', async () => {
+    const verdicts = [
+      { status: 'Killed' as const, killedBy: [A1] },
+      classifyRun({ selected: new Set([B1]), tests: [{ id: B1, fileOnly: 'test/b.test.ts', failed: true, messages: [] }], fileErrors: [], runErrors: [] }),
+      { status: 'RuntimeError' as const, killedBy: ['test/c.test.ts'] },
+    ];
+    const results: MutantResult[] = [];
+    await runSharded({
+      jobs: [{ shards: [['0'], ['1'], ['2']] }], allShards: true, workers: 2,
+      run: async (_w, _job, [i]) => ({ ...verdicts[Number(i)]!, durationMs: 1 }),
+      onDone: (_, verdict) => results.push({ ...result('src/a.ts', 'double', 'Killed', [], [A1]), ...verdict, matrix: true }),
+    });
+    const selection = selectTests(base({ results }));
+    expect(selection.detections.map(d => [d.file, d.fullMatrixKills])).toEqual([['test/a.test.ts', 0], ['test/b.test.ts', 0]]);
+    expect(selection.killers.map(k => k.test)).toEqual([A1]);
+  });
+
   test('a whole-file kill is a file detection, never an individual killer or a complete matrix', () => {
     const file = 'test/a.test.ts';
     const selection = selectTests(base({ results: [
@@ -223,6 +267,32 @@ describe('mutator select-tests', { timeout: 60_000 }, () => {
     expect(await mutator.selectTestsSince({ root: dir, since: 'HEAD' })).toMatchObject({
       files: ['test/b.test.ts'], killers: [], detections: [],
     });
+  });
+
+  test('a Vitest load error stays out of detections after snapshot reuse', async () => {
+    writeFileSync(join(dir, 'test/load.test.ts'), [
+      "import { test } from 'vitest';", "import { double } from '../src/a.ts';",
+      "if (double(2) !== 4) throw new Error('cannot load');", "test('loaded', () => {});",
+    ].join('\n'));
+    git('add', '.');
+    git('commit', '-qm', 'exercise a static mutation');
+    const options = { root: dir, concurrency: 1, killMatrix: true, typecheck: false as const };
+    const first = await runMutation(options);
+    const mixed = first.entries.filter(e => e.status === 'Killed' && e.killedBy.includes('test/load.test.ts'));
+    expect(mixed.length).toBeGreaterThan(0);
+    const warm = await runMutation({ ...options, killMatrix: false });
+    const retry = await runMutation(options);
+    for (const entry of mixed) {
+      const reused = warm.entries.find(e => e.mutant.key === entry.mutant.key)!;
+      expect(reused.source).toBe('reuse');
+      expect(reused.attribution?.loadErrors).toEqual(['test/load.test.ts']);
+      expect(reused.attribution?.tests).toContain(A1);
+      expect(retry.entries.find(e => e.mutant.key === entry.mutant.key)?.source).toBe('run');
+      expect(entry.matrix).toBeUndefined();
+    }
+    edit('src/a.ts', 'return n * 2;', 'return n + n;');
+    const report = await selectTestsSince({ ...options, since: 'HEAD' });
+    expect(report.detections).toEqual([{ source: 'src/a.ts', scopeId: 'double', file: 'test/a.test.ts', kills: mixed.length, fullMatrixKills: 0 }]);
   });
 
   test('a full matrix counts a removed function once per mutant even when two projects detect it', async () => {

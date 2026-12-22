@@ -20,8 +20,25 @@ import { namedTsconfig } from './typecheck.ts';
 // environment variables tests read; 0.0.16: MissingAwait and RegexFlag on by default;
 // 0.0.17: Vitest could attribute errors from a previous run; 0.0.18: a type check
 // could include another file's mutant; 0.0.19: Vitest snapshots could omit root,
-// imported and Wrangler configuration), so old snapshots are not reused.
-export const SNAPSHOT_VERSION = '0.0.19';
+// imported and Wrangler configuration; 0.0.20: load errors and whole-file failures
+// could masquerade as killing tests), so old snapshots are not reused.
+export const SNAPSHOT_VERSION = '0.0.20';
+
+/** The old snapshot can identify removed detectors even though its verdicts must be measured again.
+ * Keep only unambiguous test IDs. A path among the old failures may just be a module load error. */
+export function legacyComparison(previous: CliSnapshot | undefined, envHash: string): Pick<CliSnapshot, 'tests' | 'results' | 'testReview'> | undefined {
+  if (previous?.toolVersion !== '0.0.19' || previous.envHash !== envHash || !previous.index || !previous.testFiles) return undefined;
+  const review = previous.testReview;
+  const recorded = new Set([...previous.tests.map(t => t.id), ...(review?.tests.removed ?? [])]);
+  const named = (id: string) => recorded.has(id) && !Object.hasOwn(previous.testFiles, id);
+  // Even if the old record cannot name a detector, the kill still merits a recheck.
+  const results = previous.results.map((r): MutantResult => {
+    if (r.status !== 'Killed' || r.killedBy.every(named)) return r;
+    return { ...r, killedBy: r.killedBy.filter(named) };
+  });
+  const regressions = review?.regressions.map(r => ({ ...r, previousKillers: r.previousKillers.filter(named) }));
+  return { tests: previous.tests, results, ...(review && regressions ? { testReview: { ...review, regressions } } : {}) };
+}
 
 export const ENV_FILES = ['package.json', 'pnpm-lock.yaml', 'package-lock.json', 'yarn.lock', 'bun.lock', 'bun.lockb', 'tsconfig.json', 'pnpm-workspace.yaml'];
 

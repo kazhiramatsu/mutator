@@ -2,7 +2,7 @@
 import { TEST_FILE } from '@mizchi/test-impact';
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { type Mutant, type MutantResult, type Range, type SelectMode, changedLines, lineRanges, parseUnifiedDiff, selectMutants } from '@mizchi/mutator-core';
+import { type Mutant, type MutantResult, type Range, type SelectMode, changedLines, killingTests, lineRanges, parseUnifiedDiff, selectMutants } from '@mizchi/mutator-core';
 import { changedFiles, gitDiff } from './git.ts';
 
 /** New-side lines (`null` for an untracked file) and old paths removed by a deletion or rename. */
@@ -35,15 +35,16 @@ export function diffTouched(root: string, lines: ReadonlyMap<string, number[] | 
  * before by tests that are all gone now (removed or renamed), so a deleted test cannot hide.
  * Code a changed test merely covers is left out: its survivors predate the change.
  */
-export function sinceFocus(touched: ReadonlySet<string>, previous: readonly MutantResult[], tests: readonly { id: string }[], history: readonly { key: string; previousKillers: readonly string[] }[] = []): Map<string, 'diff' | 'recheck'> {
+export function sinceFocus(touched: ReadonlySet<string>, previous: readonly MutantResult[], tests: readonly { id: string }[], history: readonly { key: string; previousKillers: readonly string[]; previousFiles?: readonly string[] }[] = []): Map<string, 'diff' | 'recheck'> {
   const focus = new Map<string, 'diff' | 'recheck'>([...touched].map((k) => [k, 'diff']));
   const present = new Set(tests.map((t) => t.id));
   for (const r of previous) {
-    if (focus.has(r.key) || r.status !== 'Killed' || r.killedBy.length === 0) continue;
-    if (r.killedBy.every((t) => !present.has(t))) focus.set(r.key, 'recheck');
+    if (focus.has(r.key) || r.status !== 'Killed') continue;
+    // An unattributed historical kill has no confirmed detector left.
+    if (killingTests(r).every((t) => !present.has(t))) focus.set(r.key, 'recheck');
   }
   for (const r of history) {
-    if (!focus.has(r.key) && r.previousKillers.length > 0 && r.previousKillers.every((t) => !present.has(t))) focus.set(r.key, 'recheck');
+    if (!focus.has(r.key) && r.previousKillers.every((t) => !present.has(t))) focus.set(r.key, 'recheck');
   }
   return focus;
 }

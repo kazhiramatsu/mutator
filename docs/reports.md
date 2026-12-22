@@ -123,6 +123,12 @@ const detectors = new Set(selection.detections.map(row => row.file))
 
 Polyproctor reads the detecting files from `detections` and accepts `killers` from older unversioned reports. This works across runners that name their tests differently. Vitest 4.0 can attribute a failure to an entire test file, in which case the file appears in `detections` without inventing an individual killer. The schema ships at `@mizchi/mutator/schema/selection.schema.json`. Consumers can use the report without reading the internal snapshot.
 
+If one test fails and another module fails to load, only the test contributes a detection. Both load errors and whole-file failures make the matrix incomplete. In the Node run report, `killedBy` retains the combined list. A `Killed` entry with file-level observations has an extra `attribution` object separating named test IDs (`tests`), whole-file detections (`files`) and module load errors (`loadErrors`). These lists can contain the same string.
+
+Snapshot version `0.0.20` preserves the distinction. Run `mutator` once to refresh older snapshots before using `select-tests`. The selection JSON stays at schema version 1. During a refresh, an otherwise compatible `0.0.19` snapshot supplies prior detections for comparison only. The run measures coverage and verdicts again. If the environment changes, including the lockfile, establish a new baseline before editing tests.
+
+When an old kill has no unambiguous test ID left, `--since` rechecks it and leaves the detector unnamed. If the time budget expires before the recheck finishes, the next run can still compare the result with the original detection. Pending work by itself establishes no regression.
+
 Run [`node bench/polyproctor.ts ../polyproctor/bin/ppr.mjs`](../bench/polyproctor.ts) from this repository to compare ordering with and without learned durations. See the [design and measurements](polyproctor.md#evidence) for the cases where the first failure moves earlier, moves later or stays in place.
 
 ## Candidates that were not made mutants
@@ -167,7 +173,7 @@ Skipped candidates are not counted, reported or cached. An inner mutant that is 
 npx mutator --kill-matrix
 ```
 
-A normal run stops each mutant at its first failing test, so `killedBy` names the first killer, not every test that can kill it. `--kill-matrix` runs every covering test for every mutant: no early exit inside a test file, every test file runs, and long runs split across sessions run all their shards. Each Killed result then records all its killing tests and is marked as a full matrix in the snapshot. The text summary adds a section, and the JSON (`killMatrix` in `mutation.json`) and agent reporters carry the full lists:
+A normal run stops each mutant at its first failing test, so `killedBy` can omit other detectors. `--kill-matrix` runs every covering test for every mutant, including all shards of long runs. Only kills with complete test attribution get the full matrix mark. The next matrix run retries a `Killed` result if a file also failed to load, a shard encountered a runtime error, or a failure could only be attributed to a whole file. A standalone `RuntimeError` can still be reused when inputs are unchanged. The text summary adds a section, and the JSON (`killMatrix` in `mutation.json`) and agent reporters carry the full lists.
 
 - **detects nothing**: tests that cover at least one mutant but kill none. They run the code without an assertion mutation can observe.
 - **subsumed**: tests whose kill set is a strict subset of another single test's, with that test (largest kill set first).

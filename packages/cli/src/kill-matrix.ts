@@ -1,12 +1,13 @@
 // Kill matrix analysis (--kill-matrix): which tests detect nothing mutation can observe,
 // and which add no detection power over another single test. Pure functions over results.
-import type { MutantStatus, ResultReason } from '@mizchi/mutator-core';
+import { type KillAttribution, type MutantStatus, type ResultReason, killingTests } from '@mizchi/mutator-core';
 
 /** The part of a result (or report entry) the analysis reads. */
 export interface MatrixRow {
   key: string;
   status: MutantStatus;
   killedBy: readonly string[];
+  attribution?: KillAttribution;
   coveredBy: readonly string[];
   /** Killed by a run without early exit: `killedBy` lists every covering test that fails. */
   matrix?: boolean;
@@ -51,13 +52,13 @@ function observeTests(rows: readonly MatrixRow[], tests: readonly string[]): Tes
   for (const row of rows) {
     if (row.status === 'CompileError' || row.status === 'Ignored' || row.status === 'NoCoverage') continue;
     const full = hasFullMatrix(row);
-    const killedBy = new Set(row.killedBy);
-    for (const test of new Set([...row.coveredBy, ...row.killedBy])) {
+    const killedBy = new Set(killingTests(row));
+    for (const test of new Set([...row.coveredBy, ...killedBy])) {
       if (!test.includes('#')) continue;
       const observation = get(test);
       if (full) observation.measured++;
       else observation.incomplete++;
-      if (row.status === 'Killed' && killedBy.has(test)) observation.kills++;
+      if (killedBy.has(test)) observation.kills++;
     }
   }
   for (const o of observations.values()) o.status = o.kills ? 'detected' : o.incomplete ? 'incomplete' : o.measured ? 'noKills' : 'notReached';
@@ -71,7 +72,7 @@ function observeTests(rows: readonly MatrixRow[], tests: readonly string[]): Tes
  */
 export function hasFullMatrix(r: MatrixRow): boolean {
   if (r.status === 'Survived') return true;
-  return r.status === 'Killed' && r.matrix === true && r.killedBy.every((t) => t.includes('#'));
+  return r.status === 'Killed' && r.matrix === true && !r.attribution && r.killedBy.every((t) => t.includes('#'));
 }
 
 export function analyzeKillMatrix(rows: readonly MatrixRow[], tests?: readonly string[]): KillMatrixAnalysis {

@@ -288,6 +288,48 @@ describe('--since runs the diff only', { timeout: 60_000 }, () => {
     }
   });
 
+  test('upgrading from 0.0.19 rechecks removed detectors without reusing old verdicts', async () => {
+    const { root, first } = await setup('since-upgrade');
+    try {
+      const path = join(root, '.mutator/snapshot.json');
+      const legacy = () => {
+        const old = JSON.parse(readFileSync(path, 'utf8'));
+        writeFileSync(path, JSON.stringify({ ...old, toolVersion: '0.0.19' }));
+      };
+      legacy();
+      const removed = 'test/a.test.ts#isPositive';
+      const orphaned = first.entries.filter(e => e.status === 'Killed' && e.killedBy.length && e.killedBy.every(t => t === removed));
+      expect(orphaned.length).toBeGreaterThan(0);
+      edit(root, 'test/a.test.ts', "test('isPositive', () => {\n  expect(isPositive(1)).toBe(true);\n  expect(isPositive(NEGATIVE)).toBe(false);\n});\n", '');
+      const options = { root, concurrency: 1, since: 'HEAD', weakMutation: false, snapshotPath: path };
+      const report = await runMutation(options);
+      expect(report.entries.filter(e => e.focus === 'recheck').map(e => e.mutant.key).sort()).toEqual(orphaned.map(e => e.mutant.key).sort());
+      expect(report.entries.some(e => e.source === 'reuse')).toBe(false);
+      expect(report.regressions?.length).toBeGreaterThan(0);
+      expect(report.regressions?.every(r => r.previousKillers.includes(removed))).toBe(true);
+      // A baseline that already recorded a regression must keep it through the upgrade too.
+      legacy();
+      const again = await runMutation(options);
+      expect(again.regressions).toEqual(report.regressions);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test('an expired budget defers a removed detector recheck without declaring a regression', async () => {
+    const { root } = await setup('since-deferred');
+    try {
+      edit(root, 'test/a.test.ts', "test('isPositive', () => {\n  expect(isPositive(1)).toBe(true);\n  expect(isPositive(NEGATIVE)).toBe(false);\n});\n", '');
+      const options = { root, concurrency: 1, since: 'HEAD', weakMutation: false };
+      const limited = await runMutation({ ...options, timeBudget: 0.001 });
+      const deferred = limited.entries.filter(e => e.focus === 'recheck' && e.status === 'Pending').map(e => e.mutant.key);
+      expect(deferred.length).toBeGreaterThan(0);
+      expect(limited.regressions?.filter(r => deferred.includes(r.key)) ?? []).toEqual([]);
+      const resumed = await runMutation(options);
+      const done = resumed.entries.filter(e => e.focus === 'recheck' && e.status !== 'Pending').map(e => e.mutant.key);
+      expect(done).toEqual(expect.arrayContaining(deferred));
+      expect(resumed.regressions?.some(r => deferred.includes(r.key) && r.previousKillers.includes('test/a.test.ts#isPositive'))).toBe(true);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
   test('mutants outside the diff are rechecked when every test that killed them is gone', async () => {
     const { root, first } = await setup('since-removed');
     try {

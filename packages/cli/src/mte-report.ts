@@ -1,4 +1,4 @@
-import { relativePath as relative } from '@mizchi/mutator-core';
+import { killingTests, relativePath as relative } from '@mizchi/mutator-core';
 // mutation-testing-elements report (the format StrykerJS writes to reports/mutation/mutation.json).
 // Schema: https://github.com/stryker-mutator/mutation-testing-elements/tree/master/packages/report-schema
 import { readFileSync } from 'node:fs';
@@ -56,7 +56,8 @@ export function formatMutationTestingJson(report: Report, root: string, threshol
   const tests = new Set<string>();
   const childProcess = new Set(report.childProcessMutants);
   const critical = new Set(report.criticalMutants);
-  for (const { mutant, status, killedBy, coveredBy, reason, accepted, focus } of report.entries) {
+  for (const entry of report.entries) {
+    const { mutant, status, coveredBy, reason, accepted, focus } = entry;
     const path = relative(root, mutant.file);
     files[path] ??= {
       language: TS_EXTENSIONS.has(extname(path)) ? 'typescript' : 'javascript',
@@ -70,7 +71,7 @@ export function formatMutationTestingJson(report: Report, root: string, threshol
     const record: MteMutant = {
       id: mutant.key, mutatorName: mutant.mutator, replacement: mutant.replacement, location,
       status: scored ? status : 'Pending',
-      killedBy: scored ? killedBy : [],
+      killedBy: scored ? [...killingTests(entry)] : [],
       coveredBy: scored ? coveredBy : [],
     };
     files[path].mutants.push(record);
