@@ -39,11 +39,12 @@ export function sinceFocus(touched: ReadonlySet<string>, previous: readonly Muta
   const focus = new Map<string, 'diff' | 'recheck'>([...touched].map((k) => [k, 'diff']));
   const present = new Set(tests.map((t) => t.id));
   for (const r of previous) {
-    if (focus.has(r.key) || r.status !== 'Killed' || r.killedBy.length === 0) continue;
+    if (focus.has(r.key) || r.status !== 'Killed') continue;
+    // An unattributed historical kill has no confirmed detector left.
     if (killingTests(r).every((t) => !present.has(t))) focus.set(r.key, 'recheck');
   }
   for (const r of history) {
-    if (!focus.has(r.key) && (r.previousKillers.length || r.previousFiles?.length) && r.previousKillers.every((t) => !present.has(t))) focus.set(r.key, 'recheck');
+    if (!focus.has(r.key) && r.previousKillers.every((t) => !present.has(t))) focus.set(r.key, 'recheck');
   }
   return focus;
 }

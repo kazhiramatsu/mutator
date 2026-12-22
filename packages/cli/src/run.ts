@@ -39,7 +39,7 @@ import { snapshotFiles } from './snapshot-store.ts';
 import { score } from './status.ts';
 import { type Job, applyTypecheck, classifyPlan, settleByTypecheck } from './tally.ts';
 import type { TimeoutRetries } from './timeout-retry.ts';
-import { type DetectionRegression, type SelectionReason, type TestChanges, changedTestIds, compareTests, detectionRegressions, reviewTestChanges, testChangeSelection } from './test-impact.ts';
+import { type DetectionRegression, type SelectionReason, type TestChanges, changedTestIds, compareTests, reviewDetections, reviewTestChanges, testChangeSelection } from './test-impact.ts';
 import { type EarlyTypecheck, type StreamedTypecheck, type TypecheckResult, TS_FILE, namedTsconfig, startTypecheck, streamTypecheck, typecheckJobs } from './typecheck.ts';
 
 export interface RunOptions {
@@ -358,9 +358,10 @@ export async function runMutation(options: RunOptions): Promise<Report> {
     });
 
     const diffFiles = options.includeTestChanges && options.since ? new Set(changedFiles(root, options.since, { untracked: true })) : undefined;
+    const priorDetections = [...(comparison?.testReview?.regressions ?? []), ...(comparison?.testReview?.pendingRechecks ?? [])];
     const priorSelection: SelectionReason[] = [
       ...(comparison?.testReview?.selection ?? []),
-      ...(comparison?.testReview?.regressions ?? []).map((r) => ({ key: r.key, reason: 'changedTest' as const, tests: r.previousKillers })),
+      ...priorDetections.map((r) => ({ key: r.key, reason: 'changedTest' as const, tests: r.previousKillers })),
     ];
     const changedTests = comparison ? changedTestIds(comparison.tests, merged.tests) : new Set<string>();
     if (diffFiles) {
@@ -379,7 +380,7 @@ export async function runMutation(options: RunOptions): Promise<Report> {
     const testChanges = diffFiles && comparison ? reviewTestChanges(comparison.tests, merged.tests, diffFiles, comparison.testReview?.tests)
       : comparison ? compareTests(comparison.tests, merged.tests) : undefined;
     const selected = touched && new Set([...touched, ...selectionReasons.map((r) => r.key)]);
-    const since = selected ? sinceFocus(selected, comparison?.results ?? [], merged.tests, comparison?.testReview?.regressions) : undefined;
+    const since = selected ? sinceFocus(selected, comparison?.results ?? [], merged.tests, priorDetections) : undefined;
     const unknownKeys = options.only ? [...options.only].filter((k) => !mutants.some((m) => m.key === k)) : [];
     const inScope = options.only ? selectOnly(options.only, since, mutants) : since;
     const assigned = shard ? entries.filter((e) => owns(e.mutant.key)) : entries;
@@ -453,30 +454,24 @@ export async function runMutation(options: RunOptions): Promise<Report> {
     // whatever the re-collected tests wrote during this dry run.
     const savedTestFiles = Object.fromEntries(Object.entries(finalTestFiles).map(([file, key]) => [file, dryFiles.has(file) ? key : testFiles[file] ?? key]));
     const snapshot = buildSnapshot(root, previousVerdicts, { envHash, envFiles, results, mutants, merged, testFiles: savedTestFiles, sources, typecheckTimedOut: typecheck.timedOut });
-    const regressions = detectionRegressions(comparison?.results ?? [], report, comparison?.testReview?.regressions);
-    if (diffFiles || regressions.length || comparison?.testReview) {
-      const current = new Map(report.map((e) => [e.mutant.key, e]));
-      const history = new Map((comparison?.testReview?.regressions ?? []).filter((r) => {
-        const entry = current.get(r.key);
-        return entry?.status === 'Pending' && entry.mutant.scope.hash === r.scopeHash;
-      }).map((r) => [r.key, r]));
-      for (const regression of regressions) history.set(regression.key, { ...regression, scopeHash: current.get(regression.key)!.mutant.scope.hash });
-      snapshot.testReview = {
-        selection: diffFiles ? selectionReasons : comparison?.testReview?.selection ?? [],
-        tests: diffFiles ? testChanges ?? { added: [], changed: [], removed: [] } : comparison?.testReview?.tests ?? { added: [], changed: [], removed: [] },
-        regressions: [...history.values()],
-      };
-    }
-    if (typecheck.cache) snapshot.typecheck = typecheck.cache;
-    writeSnapshot(snapshotPath, snapshot, root);
-    if (!options.snapshotPath && !shard) publishSnapshot(snapshotPath, join(root, '.mutator/snapshot.json'));
-    checkpoint?.finish();
     if (inScope) {
       for (const e of report) {
         const focus = inScope.get(e.mutant.key);
         if (focus) e.focus = focus;
       }
     }
+    const { regressions, history } = reviewDetections(comparison?.results ?? [], report, priorDetections);
+    if (diffFiles || regressions.length || history.pendingRechecks || comparison?.testReview) {
+      snapshot.testReview = {
+        selection: diffFiles ? selectionReasons : comparison?.testReview?.selection ?? [],
+        tests: (diffFiles ? testChanges : comparison?.testReview?.tests) ?? { added: [], changed: [], removed: testChanges?.removed ?? [] },
+        ...history,
+      };
+    }
+    if (typecheck.cache) snapshot.typecheck = typecheck.cache;
+    writeSnapshot(snapshotPath, snapshot, root);
+    if (!options.snapshotPath && !shard) publishSnapshot(snapshotPath, join(root, '.mutator/snapshot.json'));
+    checkpoint?.finish();
     const accepted = options.accepted && new Map([...options.accepted].filter(([key]) => owns(key)));
     const judged = staleJudge({ fileOf: options.acceptedFiles ?? new Map(), mutated, exists: (file) => existsSync(join(root, file)) });
     const acceptance = accepted?.size ? applyAcceptance(report, accepted, judged) : undefined;

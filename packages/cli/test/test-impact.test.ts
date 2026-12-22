@@ -1,15 +1,41 @@
 import { describe, expect, test } from 'vitest';
 import { instrument, toResult } from '@mizchi/mutator-core';
-import { changedTestIds, detectionRegressions, testChangeSelection } from '../src/test-impact.ts';
+import { changedTestIds, reviewDetections, testChangeSelection } from '../src/test-impact.ts';
 import type { ReportEntry } from '../src/run.ts';
 import { sinceFocus } from '../src/since.ts';
+import { legacyComparison } from '../src/reuse.ts';
 
 const root = '/project';
+const detectionRegressions = (...args: Parameters<typeof reviewDetections>) => reviewDetections(...args).regressions;
 const mutants = instrument(`${root}/src/a.ts`, 'export const double = (n: number) => n * 2;').mutants;
 const mutant = mutants[0]!;
 const before = toResult(mutant, 'Killed', ['test/a.ts#old'], ['test/a.ts#old']);
 
 describe('test change impact', () => {
+  test('a removed module with a hash in its name is not a legacy test, even in saved regressions', () => {
+    const test = 'test/a.ts#old';
+    const absent = 'test/b#broken.test.ts';
+    const snapshot = {
+      toolVersion: '0.0.19', envHash: 'env', testFiles: { 'test/a.ts': 'hash' }, deps: {}, hits: {}, staticByFile: {},
+      index: { [test]: { module: 'test/a.ts', taskId: 'a' } }, tests: [{ id: test, fingerprint: 'old', durationMs: 1 }],
+      results: [{ ...before, killedBy: [test, absent] }],
+      testReview: {
+        selection: [], tests: { added: [], changed: [], removed: [test] },
+        regressions: [{ key: 'earlier', scopeHash: 'old', previousKillers: [test, absent], status: 'Survived' as const }],
+      },
+    };
+    expect(legacyComparison(snapshot, 'different')).toBeUndefined();
+    const history = legacyComparison(snapshot, 'env')!;
+    const entry: ReportEntry = { mutant, status: 'Survived', source: 'run', killedBy: [], coveredBy: [] };
+    expect(detectionRegressions(history.results, [entry])[0]?.previousKillers).toEqual([test]);
+    expect(history.testReview?.regressions[0]?.previousKillers).toEqual([test]);
+    // A collision makes the name ambiguous, but the old kill still calls for a recheck.
+    const ambiguous = legacyComparison({ ...snapshot, testFiles: { ...snapshot.testFiles, [test]: 'other' } }, 'env')!;
+    expect(sinceFocus(new Set(), ambiguous.results, []).get(mutant.key)).toBe('recheck');
+    expect(detectionRegressions(ambiguous.results, [entry])[0]?.previousKillers).toEqual([]);
+    expect(sinceFocus(new Set(), [], [], ambiguous.testReview?.regressions).get('earlier')).toBe('recheck');
+  });
+
   test('includes added, edited and removed tests but leaves unchanged tests alone', () => {
     const testInfo = (id: string, fingerprint = 'same') => ({ id, fingerprint, durationMs: 1 });
     expect(changedTestIds([testInfo('same'), testInfo('edit'), testInfo('removed')], [testInfo('same'), testInfo('edit', 'new'), testInfo('added')])).toEqual(new Set(['added', 'edit', 'removed']));

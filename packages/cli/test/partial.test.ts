@@ -314,6 +314,22 @@ describe('--since runs the diff only', { timeout: 60_000 }, () => {
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
+  test('an expired budget defers a removed detector recheck without declaring a regression', async () => {
+    const { root } = await setup('since-deferred');
+    try {
+      edit(root, 'test/a.test.ts', "test('isPositive', () => {\n  expect(isPositive(1)).toBe(true);\n  expect(isPositive(NEGATIVE)).toBe(false);\n});\n", '');
+      const options = { root, concurrency: 1, since: 'HEAD', weakMutation: false };
+      const limited = await runMutation({ ...options, timeBudget: 0.001 });
+      const deferred = limited.entries.filter(e => e.focus === 'recheck' && e.status === 'Pending').map(e => e.mutant.key);
+      expect(deferred.length).toBeGreaterThan(0);
+      expect(limited.regressions?.filter(r => deferred.includes(r.key)) ?? []).toEqual([]);
+      const resumed = await runMutation(options);
+      const done = resumed.entries.filter(e => e.focus === 'recheck' && e.status !== 'Pending').map(e => e.mutant.key);
+      expect(done).toEqual(expect.arrayContaining(deferred));
+      expect(resumed.regressions?.some(r => deferred.includes(r.key) && r.previousKillers.includes('test/a.test.ts#isPositive'))).toBe(true);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
   test('mutants outside the diff are rechecked when every test that killed them is gone', async () => {
     const { root, first } = await setup('since-removed');
     try {

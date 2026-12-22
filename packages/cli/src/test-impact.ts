@@ -17,10 +17,14 @@ export interface DetectionRegression {
   previousFiles?: string[];
 }
 
+type PriorDetection = Omit<DetectionRegression, 'status'> & { scopeHash: string };
+
 export interface TestReview {
   selection: SelectionReason[];
   tests: TestChanges;
   regressions: (DetectionRegression & { scopeHash: string })[];
+  /** Removed detectors still to recheck. No regression is established until a verdict arrives. */
+  pendingRechecks?: PriorDetection[];
 }
 
 export interface TestChanges {
@@ -99,18 +103,31 @@ export function reviewTestChanges(before: readonly TestInfo[], after: readonly T
 }
 
 /** A renamed or edited function is not evidence that a test became weaker. */
-export function detectionRegressions(previous: readonly MutantResult[], entries: readonly ReportEntry[], history: TestReview['regressions'] = []): DetectionRegression[] {
+export function reviewDetections(previous: readonly MutantResult[], entries: readonly ReportEntry[], history: readonly PriorDetection[] = []) {
   const before = new Map(previous.map((r) => [r.key, r]));
   const known = new Map(history.map((r) => [r.key, r]));
-  return entries.flatMap((e): DetectionRegression[] => {
+  const regressions: DetectionRegression[] = [];
+  const saved: TestReview['regressions'] = [];
+  const pendingRechecks: PriorDetection[] = [];
+  for (const e of entries) {
+    if (e.status !== 'Pending' && !isUndetected(e.status)) continue;
     const old = before.get(e.mutant.key);
     const existing = known.get(e.mutant.key);
-    if (!isUndetected(e.status)) return [];
+    if (e.status === 'Pending' && !e.focus && !existing) continue;
     const prior = old?.status === 'Killed' && old.scopeHash === e.mutant.scope.hash && old.file === e.mutant.file
       ? { previousKillers: [...killingTests(old)], previousFiles: old.attribution?.files }
       : existing?.scopeHash === e.mutant.scope.hash ? existing : undefined;
-    if (!prior) return [];
+    if (!prior) continue;
     const { previousKillers, previousFiles } = prior;
-    return [{ key: e.mutant.key, status: e.status as DetectionRegression['status'], previousKillers, ...(previousFiles?.length ? { previousFiles } : {}) }];
-  });
+    const detection = { key: e.mutant.key, previousKillers, ...(previousFiles?.length ? { previousFiles } : {}) };
+    const scopeHash = e.mutant.scope.hash;
+    if (e.status === 'Pending') {
+      pendingRechecks.push({ ...detection, scopeHash });
+    } else {
+      const regression = { ...detection, status: e.status as DetectionRegression['status'] };
+      regressions.push(regression);
+      saved.push({ ...regression, scopeHash });
+    }
+  }
+  return { regressions, history: { regressions: saved, ...(pendingRechecks.length ? { pendingRechecks } : {}) } };
 }
