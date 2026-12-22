@@ -175,8 +175,11 @@ export async function createSession(options: SessionOptions): Promise<Session> {
         group.taskIds.push(location.taskId);
         byModule.set(groupKey, group);
       }
+      // Vitest 4.0 only accepts line numbers. A line can define multiple tests,
+      // so run the selected files in full until test ID filtering is available.
+      const wholeFile = isStatic || vitest.version.startsWith('4.0.');
       const specs = [...byModule.values()].map(({ project, moduleId, taskIds }) =>
-        project.createSpecification(moduleId, isStatic ? undefined : { testIds: taskIds }),
+        project.createSpecification(moduleId, wholeFile ? undefined : { testIds: taskIds }),
       );
       const previousModules = new Map(specs.map((spec) => [spec.taskId, spec.testModule]));
       const started = performance.now();
@@ -270,6 +273,17 @@ async function start(options: SessionOptions, registry: MutantRegistry): Promise
     // so keep test output visible on stderr instead.
     { stdout: process.stderr },
   );
+  // Vitest 4 creates a separate Vite server for each declared project after the
+  // root server starts. Its projects first become available here, before collection.
+  if (vitest.version.startsWith('4.') && vitest.config.projects?.length) {
+    for (const project of vitest.projects) {
+      // Vitest 4 has already copied setupFiles into its resolver. Include our
+      // setup there too so the adapter and project can have different peers.
+      const { _resolver } = project as unknown as { _resolver?: { options: { inlineFiles: string[] } } };
+      _resolver?.options.inlineFiles.push(SETUP_FILE.replaceAll('\\', '/'), pathToFileURL(SETUP_FILE).href);
+      installProjectPlugins({ plugins: project.vite.config.plugins, environments: project.vite.environments }, plugins);
+    }
+  }
   // A project without the plugins would run the original code: its tests could never kill a mutant.
   const bare = vitest.projects.filter((project) => Object.values(project.vite.environments).some((env) => !env.plugins.some((plugin) => plugin.name === INSTRUMENT_PLUGIN)));
   if (bare.length > 0) {
@@ -315,19 +329,21 @@ interface ResolvedPlugins {
  */
 function attachToProjects(rootConfig: object, plugins: () => Plugin[]): void {
   const entries = (rootConfig as { test?: { resolvedProjects?: { viteConfig: ResolvedPlugins; projectConfig: SetupDeps }[] } }).test?.resolvedProjects ?? [];
-  // Projects that share a server (the root's, or browser instances) share its resolved config.
-  const attached = new Set<object>([rootConfig]);
   for (const { viteConfig, projectConfig } of entries) {
     // Each project builds its own externalization rules, also when it shares the root server.
     inlineSetupFile(projectConfig);
-    if (attached.has(viteConfig)) continue;
-    attached.add(viteConfig);
-    const fresh = plugins();
-    // Where Vite puts a project's own `enforce: 'pre'` plugins: before its resolver and TypeScript transform.
-    const insert = (list: readonly Plugin[]) => (list as Plugin[]).splice(list.findLastIndex((plugin) => plugin.enforce === 'pre') + 1, 0, ...fresh);
-    insert(viteConfig.plugins);
-    for (const environment of Object.values(viteConfig.environments)) insert(environment.plugins);
+    installProjectPlugins(viteConfig, plugins);
   }
+}
+
+function installProjectPlugins(config: ResolvedPlugins, plugins: () => Plugin[]): void {
+  // Projects can share a server with the root or with each other.
+  if (config.plugins.some((plugin) => plugin.name === INSTRUMENT_PLUGIN)) return;
+  const fresh = plugins();
+  // Where Vite puts a project's own `enforce: 'pre'` plugins: before its resolver and TypeScript transform.
+  const insert = (list: readonly Plugin[]) => (list as Plugin[]).splice(list.findLastIndex((plugin) => plugin.enforce === 'pre') + 1, 0, ...fresh);
+  insert(config.plugins);
+  for (const environment of Object.values(config.environments)) insert(environment.plugins);
 }
 
 async function closeQuietly(vitest: Vitest): Promise<void> {

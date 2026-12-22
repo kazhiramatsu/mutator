@@ -3,6 +3,7 @@
 // (rather than launching a POSIX .bin shim or a Windows .cmd file).
 import assert from 'node:assert/strict';
 import { fixtureGit } from '../packages/cli/test/fixture-git.ts';
+import { readSnapshot } from '../packages/cli/src/snapshot.ts';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -74,8 +75,8 @@ function cli(cwd: string, args: string[], env: NodeJS.ProcessEnv = {}): string {
 }
 
 /** `cli`, also returning its progress log (stderr), which names e.g. the type checker. */
-function cliLogged(cwd: string, args: string[]): { stdout: string; stderr: string } {
-  const { stdout, stderr, status, signal, error } = spawnSync(process.execPath, cliCommand(cwd, args), {
+function cliLogged(cwd: string, args: string[], installedIn = cwd): { stdout: string; stderr: string } {
+  const { stdout, stderr, status, signal, error } = spawnSync(process.execPath, cliCommand(installedIn, args), {
     cwd, env: { ...process.env, ...cliEnv({}) }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 300_000, maxBuffer: 8 * 1024 * 1024,
   });
   process.stdout.write(stdout ?? '');
@@ -90,6 +91,13 @@ function mutation(cwd: string, args: string[], survivor: string, env: NodeJS.Pro
   const out = cli(cwd, args, env);
   assert(out.includes(survivor), `Expected survivor: ${survivor}`);
   assert.match(out, /Killed [1-9]\d*/, 'At least one mutant must be detected, not just discovered');
+}
+
+function assertKills(cwd: string, testSuffixes: string[]): void {
+  const snapshot = readSnapshot(join(cwd, '.mutator', 'snapshot.json'), cwd);
+  assert(snapshot, 'Missing mutation snapshot');
+  const killers = snapshot.results.filter((r) => r.status === 'Killed').flatMap((r) => r.killedBy);
+  for (const id of testSuffixes) assert(killers.some((test) => test.endsWith(id)), `No mutant killed by ${id}`);
 }
 
 function sameDirectory(actual: string, expected: string): void {
@@ -138,6 +146,22 @@ try {
   const mutator = tarballs.get('@mizchi/mutator')!;
   const basic = app('vitest', 'packages/vitest/test/fixtures/basic', ['src', 'test', 'vitest.config.ts'], { '@mizchi/mutator': mutator, vitest: json(join(repo, 'package.json')).devDependencies.vitest });
   mutation(basic, ['-j', '1'], 'age >= 18 -> age > 18');
+
+  // Vitest 4.0 has different afterAll arguments and no test ID filter.
+  const vitest4 = app('vitest-4', 'packages/vitest/test/fixtures/multi-project', ['src', 'test', 'vitest.config.ts'], {
+    '@mizchi/mutator': mutator, vitest: '4.0.18',
+  }, 'allowBuilds:\n  esbuild: false\n');
+  cli(vitest4, ['-j', '1', '--no-typecheck', '--kill-matrix']);
+  assertKills(vitest4, ['[unit] add', '[integration] add', '[unit] limit', '[integration] limit']);
+
+  // Use the CLI installed with Vitest 5 so a setup file resolving the adapter's
+  // peer instead of the project's Vitest 4 will fail.
+  const workers = app('workers', 'packages/vitest/test/fixtures/workers', ['src', 'test', 'vitest.config.ts', 'vitest.workers.config.ts'], {
+    vitest: '4.1.12', '@cloudflare/vitest-plugin': '1.13.2',
+  }, 'allowBuilds:\n  esbuild: false\n  workerd: false\n');
+  const { stderr } = cliLogged(workers, ['-j', '1', '--no-typecheck'], basic);
+  assert.doesNotMatch(stderr, /node:child_process/);
+  assertKills(workers, ['[workers] increment', '[node] double']);
 
   // Check what actually shipped, and that init-skill copies it faithfully and is idempotent.
   const installed = join(basic, 'node_modules', '@mizchi', 'mutator', 'skills');

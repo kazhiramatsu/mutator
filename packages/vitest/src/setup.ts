@@ -57,11 +57,17 @@ function recordSpawn(name: (typeof SPAWNERS)[number], args: unknown[]): void {
   }
 }
 
-if (ns.collect) {
-  const childProcess = createRequire(import.meta.url)('node:child_process') as Record<string, Fn>;
+function trackSpawns(): void {
+  // workerd cannot spawn processes. Even probing the missing builtin logs
+  // a module resolution failure when nodejs_compat is off.
+  if (globalThis.navigator?.userAgent === 'Cloudflare-Workers') return;
+  const childProcess: Partial<Record<(typeof SPAWNERS)[number], unknown>> | undefined = process.getBuiltinModule?.('node:child_process');
+  if (!childProcess) return;
   for (const name of SPAWNERS) {
+    const current = childProcess[name] as Fn | undefined;
+    if (typeof current !== 'function') continue;
     // Re-wrap the original: a reused worker must not stack wrappers.
-    const original = (childProcess[name]![ORIGINAL] ?? childProcess[name]) as Fn;
+    const original = (current[ORIGINAL] ?? current) as Fn;
     const wrap = (fn: Fn) =>
       function (this: unknown, ...args: unknown[]) {
         recordSpawn(name, args);
@@ -214,6 +220,7 @@ function trackEnvironment(): void {
 }
 
 if (ns.collect) {
+  trackSpawns();
   trackFileReads();
   trackEnvironment();
 }
@@ -253,10 +260,12 @@ afterEach(({ task }) => {
   if (spawned) (task.meta as Record<string, unknown>).mutatorSpawns = spawned;
 });
 
-// Vitest requires an object pattern for the first (fixture) argument.
+// Vitest 4.0 passes only the suite. From 4.1 the first argument is a fixture
+// context and must be an object pattern, so keep the original argument available.
 // eslint-disable-next-line no-empty-pattern
-afterAll(({}, suite) => {
-  const meta = suite.meta as Record<string, unknown>;
+afterAll(function ({}, suite) {
+  const file = suite ?? (arguments[0] as typeof suite);
+  const meta = file.meta as Record<string, unknown>;
   meta.mutatorStatic = ns.cov.static;
   // Hits per mutant summed over the modules this file loaded (sizes hit limits).
   const counts: Record<string, number> = {};

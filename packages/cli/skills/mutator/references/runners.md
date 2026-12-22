@@ -4,10 +4,10 @@
 
 ## Vitest (the reference runner)
 
-- Vitest 5. Sources are instrumented in memory by a Vite transform; each mutant runs only the tests that cover it, on parallel single-worker Vitest instances.
+- Vitest 4.0.18 through 5.x. A Vite transform instruments sources in memory. Vitest 4.0 runs each selected file in full. Vitest 4.1 and 5 can select individual tests by ID.
 - `--config <file>` / `vitestConfig` selects the config.
-- `test.projects` of every kind (inline, config files, directories, globs, nested configs) is instrumented; test ids start with `[project]` when there are several. Projects added at run time with `injectTestProjects` stop the run with an error.
-- Everything is supported: static (module-level) mutants, weak mutation, `test.concurrent`, type checking, child-process detection.
+- `test.projects` supports inline projects, config files, directories and globs, plus nested configs in Vitest 5. Test IDs start with `[project]` when there are several. Projects added at run time with `injectTestProjects` are unsupported.
+- Supports static (module-level) mutants, weak mutation, `test.concurrent`, type checking and Node child-process detection. Cloudflare Workers can run without `nodejs_compat` and skip child-process tracking.
 - Vite+ (vite-plus) projects use this adapter. Without `typescript` installed, mutants are type-checked with the `tsrs` that vite-plus brings for `vp check`.
 
 ## Jest (experimental)
