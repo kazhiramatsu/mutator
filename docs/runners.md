@@ -8,6 +8,8 @@ For an existing Vitest project with sources under `src/`, follow the [quick star
 
 Cloudflare Workers tests can run alongside Node tests in the same `test.projects` config, including Workers without `nodejs_compat`. Mutator skips child process tracking in workerd because Workers cannot start child processes.
 
+Mutator invalidates cached results when the root Vitest config, a project config or a dependency Vite records for either config changes. For Workers projects it also tracks `wrangler.jsonc`, `wrangler.json` and `wrangler.toml` in the project root. Custom Wrangler paths outside this set are not discovered automatically.
+
 Mutator instruments inline projects, config files, directories and globs such as `packages/*` in `test.projects`. Vitest 5 also resolves projects declared in a nested config. With several projects, test IDs start with `[project]`. Projects added by a plugin at run time (`injectTestProjects`) are unsupported. Mutator stops the run if a project would run uninstrumented code.
 
 ## Vite+ (vite-plus)

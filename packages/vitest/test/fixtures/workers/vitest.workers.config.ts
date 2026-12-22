@@ -5,7 +5,8 @@ export default defineProject({
   plugins: [
     cloudflareTest({
       // Before nodejs_compat became the default. The worker has no child_process.
-      miniflare: { compatibilityDate: '2026-08-03', bindings: { COUNT: '4' } },
+      wrangler: { configPath: './wrangler.jsonc' },
+      remoteBindings: false,
     }),
   ],
   test: { name: 'workers', include: ['test/worker.test.ts'] },

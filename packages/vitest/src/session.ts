@@ -125,9 +125,15 @@ export async function createSession(options: SessionOptions): Promise<Session> {
 
     configFiles() {
       const files = new Set<string>();
-      for (const project of vitest.projects) {
-        const configFile = (project.vite.config as { configFile?: string | false }).configFile;
+      // The root config can define inline projects without running any tests itself.
+      for (const project of new Set([vitest.getRootProject(), ...vitest.projects])) {
+        const { configFile, configFileDependencies } = project.vite.config;
         if (configFile) files.add(configFile);
+        for (const file of configFileDependencies) files.add(file);
+        // The Workers pool reads Wrangler bindings after Vite has loaded the config.
+        if (project.config.pool === 'cloudflare-pool') {
+          for (const file of ['wrangler.jsonc', 'wrangler.json', 'wrangler.toml']) files.add(resolve(project.config.root, file));
+        }
         for (const f of project.config.setupFiles) if (f !== SETUP_FILE) files.add(f);
         for (const f of [project.config.globalSetup ?? []].flat()) files.add(f);
       }

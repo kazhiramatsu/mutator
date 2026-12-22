@@ -1,0 +1,5 @@
+{
+  "name": "mutator-test",
+  "compatibility_date": "2026-08-03",
+  "vars": { "COUNT": "1" }
+}

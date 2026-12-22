@@ -156,12 +156,18 @@ try {
 
   // Use the CLI installed with Vitest 5 so a setup file resolving the adapter's
   // peer instead of the project's Vitest 4 will fail.
-  const workers = app('workers', 'packages/vitest/test/fixtures/workers', ['src', 'test', 'vitest.config.ts', 'vitest.workers.config.ts'], {
+  const workers = app('workers', 'packages/vitest/test/fixtures/workers', ['src', 'test', 'vitest.config.ts', 'vitest.workers.config.ts', 'wrangler.jsonc'], {
     vitest: '4.1.12', '@cloudflare/vitest-plugin': '1.13.2',
   }, 'allowBuilds:\n  esbuild: false\n  workerd: false\n');
-  const { stderr } = cliLogged(workers, ['-j', '1', '--no-typecheck'], basic);
-  assert.doesNotMatch(stderr, /node:child_process/);
+  const runWorkers = () => cliLogged(workers, ['-j', '1', '--no-typecheck'], basic);
+  const initial = runWorkers();
+  assert.doesNotMatch(initial.stderr, /node:child_process/);
+  assert.doesNotMatch(initial.stdout, /Survived/);
   assertKills(workers, ['[workers] increment', '[node] double']);
+  // Changing only the binding makes the subtraction mutant positive too.
+  const wrangler = join(workers, 'wrangler.jsonc');
+  writeFileSync(wrangler, JSON.stringify({ ...json(wrangler), vars: { COUNT: '4' } }));
+  assert.match(runWorkers().stdout, /Survived\s+n \+ 1 -> n - 1/);
 
   // Check what actually shipped, and that init-skill copies it faithfully and is idempotent.
   const installed = join(basic, 'node_modules', '@mizchi', 'mutator', 'skills');
