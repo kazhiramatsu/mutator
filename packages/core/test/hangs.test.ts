@@ -1,5 +1,7 @@
+import vm from 'node:vm';
 import { describe, expect, test } from 'vitest';
 import { instrument } from '../src/instrument.ts';
+import { HIT_LIMIT_MESSAGE } from '../src/runtime.ts';
 
 const run = (src: string, skipHangs = true) => {
   const { mutants, skipped } = instrument('a.js', src, skipHangs ? { skipHangs: true } : {});
@@ -74,6 +76,24 @@ describe('computed loop steps', () => {
   test('supports a private arrow helper and an inclusive numeric bound', () => {
     const arrow = source.replace(helper, 'const stride = (n: number): number => n + 1;').replace('x < n', 'x <= 5');
     expect(steps(arrow).map((s) => s.replacement)).toEqual(['0', '-1']);
+  });
+
+  test('an input-dependent step counts against the hit limit only when it stops progress', () => {
+    const js = `function stride(n) { return Math.max(1, Math.floor(n / 10)); }
+      const step = stride(width);
+      let count = 0;
+      for (let x = 0; x < width; x += step) count++;
+      count;`;
+    const { code, mutants } = instrument('sample.js', js, { skipHangs: true });
+    const min = mutants.find((m) => m.replacement === 'min')!;
+    const run = (width: number, active: string | null) => {
+      const context = vm.createContext({ width, __mutator__: { active, collect: false, hits: 0, hitLimit: 8 } });
+      return vm.runInContext(code, context, { timeout: 300 });
+    };
+    expect(run(4, null)).toBe(4);
+    expect(run(100, min.key)).toBe(100); // Smaller but positive, far above the helper's hit limit.
+    expect(run(0, min.key)).toBe(0); // The loop never starts.
+    expect(() => run(4, min.key)).toThrow(HIT_LIMIT_MESSAGE);
   });
 
   test.each([

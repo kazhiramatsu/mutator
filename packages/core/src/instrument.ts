@@ -5,7 +5,7 @@ import { type Node, isFunction, walk } from './ast.ts';
 import { createAridCheck } from './arid.ts';
 import { adaptMutator, createIgnoreCheck } from './plugin.ts';
 import { criticalLines, disabledBy } from './disable.ts';
-import { emitPlacement, headerInsertion, startsWithSourceParenRegex } from './emit.ts';
+import { emitPlacement, emitStepGuards, headerInsertion, startsWithSourceParenRegex } from './emit.ts';
 import { calleeName, importBindings, isReference, moduleLoads, reexportBindings, topLevelInfo } from './facts.ts';
 import { hash } from './hash.ts';
 import { loopStepHelpers } from './loop-step.ts';
@@ -197,6 +197,7 @@ export function instrument(file: string, source: string, options: InstrumentOpti
   const ordered = [...placements.values()].sort((a, b) => a.frame.node.start - b.frame.node.start || b.frame.node.end - a.frame.node.end);
   const placedKeys = ordered.flatMap((p) => p.mutants.map((m) => m.key));
   const indexOf = new Map(placedKeys.map((key, i) => [key, i]));
+  if (ctx.loopStepHelpers?.size) emitStepGuards(s, source, ctx.loopStepHelpers, mutants);
   for (const p of ordered) emitPlacement(s, source, p, placements, indexOf, options.weak !== false);
   const { at, text } = headerInsertion(program, runtimeHeader(placedKeys));
   s.prependRight(at, text);

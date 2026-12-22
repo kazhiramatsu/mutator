@@ -178,7 +178,8 @@ export interface InstrumentOptions {
   /**
    * Skip mutants that likely hang a loop, recorded as `timeout` skips: reversing a `for` update
    * (`loop-advance`), emptying the body a loop advances in (`loop-body`), or returning 0 or -1
-   * from a forward loop's step helper (`loop-step`). Heuristic; default false.
+   * from a forward loop's step helper (`loop-step`). For other mutants in that helper, count
+   * nonpositive loop updates toward the hit limit. Heuristic; default false.
    */
   skipHangs?: boolean;
   /** Opt-in mutators to run (`MissingAwait`). Built-in mutators not in `OPT_IN_MUTATORS` always run. */

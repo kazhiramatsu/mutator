@@ -20,7 +20,7 @@ export interface MutatorContext {
   minimalRelational?: boolean;
   /** Skip mutants that likely hang a loop. */
   skipHangs?: boolean;
-  loopStepHelpers?: ReadonlySet<Node>;
+  loopStepHelpers?: ReadonlyMap<Node, Node>;
 }
 
 const likelyHang = (candidate: Candidate, rule: 'loop-advance' | 'loop-body' | 'loop-step'): Candidate => ({ ...candidate, skip: { rule, category: 'timeout', heuristic: true } });

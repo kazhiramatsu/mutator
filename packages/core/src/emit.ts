@@ -5,6 +5,26 @@ import type { Placement } from './placement.ts';
 import { RUNTIME_ACTIVE, RUNTIME_COLLECT, RUNTIME_COV, RUNTIME_HIT, RUNTIME_WEAK } from './runtime.ts';
 import type { Mutant } from './types.ts';
 
+/**
+ * A mutant in the helper runs once, even when its result stalls a loop. Count
+ * nonpositive updates toward that mutant's hit limit. A smaller positive step
+ * can legitimately require many more iterations than the original.
+ */
+export function emitStepGuards(s: MagicString, source: string, helpers: ReadonlyMap<Node, Node>, mutants: readonly Mutant[]): void {
+  const guards = new Map<number, { step: Node; active: string[] }>();
+  for (const [fn, step] of helpers) guards.set(fn.start, { step, active: [] });
+  for (const m of mutants) {
+    if (!m.ignored) guards.get(m.scope.range.start)?.active.push(`${RUNTIME_ACTIVE} === ${JSON.stringify(m.key)}`);
+  }
+  for (const { step, active } of guards.values()) {
+    if (!active.length) continue;
+    // The update is exactly `x += step` and step is a const identifier. A comma
+    // expression here also runs on continue, without evaluating the helper twice.
+    const name = source.slice(step.start, step.end);
+    s.prependLeft(step.end, `, typeof ${name} === "number" && ${name} <= 0 && (${active.join(' || ')}) && ${RUNTIME_HIT}()`);
+  }
+}
+
 export function emitPlacement(s: MagicString, source: string, { frame, kind, mutants }: Placement, placements: ReadonlyMap<Node, Placement>, indexOf: ReadonlyMap<string, number>, weakProbes: boolean): void {
   const node = frame.node;
   const mutated = (m: Mutant) => source.slice(node.start, m.range.start) + m.replacement + source.slice(m.range.end, node.end);

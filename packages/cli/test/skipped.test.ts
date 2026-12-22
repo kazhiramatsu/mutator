@@ -45,10 +45,40 @@ export function sample(n: number) {
   });
 });
 
+/** Under the repository, so the fixture resolves vitest. */
+function fixtureRoot(prefix: string): string {
+  const parent = join(import.meta.dirname, '../../../.tmp');
+  mkdirSync(parent, { recursive: true });
+  return mkdtempSync(join(parent, prefix));
+}
+
+test('--skip-hangs stops a computed zero step without a timeout retry', { timeout: 30_000 }, async () => {
+  const root = fixtureRoot('loop-step-');
+  try {
+    mkdirSync(join(root, 'src'));
+    writeFileSync(join(root, 'src/a.ts'), `function stride(n: number): number { return Math.max(1, Math.floor(n / 10)); }
+export function samples(n: number) {
+  const step = stride(n);
+  let count = 0;
+  for (let x = 0; x < n; x += step) count++;
+  return count;
+}`);
+    writeFileSync(join(root, 'src/a.test.ts'), "import { expect, test } from 'vitest';\nimport { samples } from './a';\ntest('small', () => expect(samples(4)).toBe(4));\n");
+    const options = { root, skipHangs: true, typecheck: false, concurrency: 1, timeoutMs: 1000 };
+    const { mutants } = await listSkipped(options);
+    const min = mutants.find((m) => m.replacement === 'min')!;
+    const { runMutation } = await import('../src/run.ts');
+    const report = await runMutation({ ...options, only: new Set([min.key]) });
+    expect(report.entries.find((e) => e.mutant.key === min.key)?.status).toBe('Timeout');
+    expect(report.timeoutRetries).toBeUndefined();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 describe('--skip-subsumed', { timeout: 120_000 }, () => {
   test('a run drops coarse mutants with finer ones inside; every other verdict is the same', async () => {
-    // Under the repository, so the fixture resolves vitest.
-    const root = mkdtempSync(join(import.meta.dirname, '../../../.tmp/solitary-'));
+    const root = fixtureRoot('solitary-');
     try {
       mkdirSync(join(root, 'src'));
       mkdirSync(join(root, 'test'));
