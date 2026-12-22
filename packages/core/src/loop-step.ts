@@ -12,6 +12,11 @@ function canExit(body: Node, counter: string, bound: string | undefined): boolea
       case 'ThrowStatement':
       case 'ForInStatement':
       case 'ForOfStatement':
+      // Property access, destructuring and spread can invoke getters or iterators.
+      case 'MemberExpression':
+      case 'ObjectPattern':
+      case 'ArrayPattern':
+      case 'SpreadElement':
       // A callee can change the bound through a closure or throw. Suspending
       // the loop also lets other code change the bound before the next test.
       case 'CallExpression':

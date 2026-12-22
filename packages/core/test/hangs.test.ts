@@ -79,15 +79,17 @@ describe('computed loop steps', () => {
     expect(steps(arrow).map((s) => s.replacement)).toEqual(['0', '-1']);
   });
 
-  test('keeps terminating mutants when a call moves the bound', () => {
-    const src = source.replace('export ', '').replace(loop, `
-      function tick() { count++; n -= 2; }
-      for (let x = 0; x < n; x += step) tick();
-    `) + '\nsamples(4);';
+  test.each([
+    ['call', 'function tick() { count++; n -= 2; }', 'tick();'],
+    ['getter', 'const state = { get tick() { count++; n -= 2; return n; } };', 'state.tick;'],
+    ['destructuring', 'const state = { get tick() { count++; n -= 2; return n; } };', '{ const { tick } = state; }'],
+  ])('keeps terminating mutants when a %s moves the bound', (_, setup, body) => {
+    const src = source.replace('export ', '').replace(loop, `${setup} for (let x = 0; x < n; x += step) ${body}`) + '\nsamples(4);';
     const { code, mutants } = instrument('sample.ts', src, { skipHangs: true });
     const js = stripTypeScriptTypes(code);
     const run = (active: string | null) => vm.runInNewContext(js, { __mutator__: { active, collect: false, hits: 0, hitLimit: 2 } }, { timeout: 300 });
     expect(run(null)).toBe(2);
+    expect(run(mutants.find((m) => m.replacement === 'min')!.key)).toBe(2);
     for (const [value, expected] of [[0, 2], [-1, 4]]) {
       const mutant = mutants.find((m) => m.mutator === 'FnValue' && m.replacement === `{ return ${value}; }`);
       expect(mutant).toBeDefined();
@@ -115,8 +117,11 @@ describe('computed loop steps', () => {
     expect(steps(source + '\n' + other)).toHaveLength(4);
   });
 
-  test('an input-dependent step counts against the hit limit only when it stops progress', () => {
-    const js = `function stride(n) { return Math.max(1, Math.floor(n / 10)); }
+  test.each([
+    ['direct', 'Math.max(1, Math.floor(n / 10))'],
+    ['nested', '[n].reduce((_, v) => Math.max(1, Math.floor(v / 10)), 1)'],
+  ])('a %s step mutation counts against the hit limit only when it stops progress', (_, expression) => {
+    const js = `function stride(n) { return ${expression}; }
       const step = stride(width);
       let count = 0;
       for (let x = 0; x < width; x += step) count++;

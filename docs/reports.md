@@ -116,9 +116,9 @@ On the five benchmark projects the minimal set has 1–3% fewer mutants, and no 
 
 `--skip-hangs` is off by default. The `loop-step` rule looks for a single use of a private, module-level helper and a single use of its result in the same block as the `const` declaration. It ignores unrelated bindings and property names such as `options.step`. Guards and closures that read the same step prevent the skip.
 
-The rule leaves helper mutants in place if the loop body has an explicit exit, changes the counter or bound, calls another function, or suspends execution. For example, a call to `tick()` could reduce the bound on each iteration and let the loop finish even with a zero step.
+The rule leaves helper mutants in place if the loop body has an explicit exit, changes the counter or bound, calls another function, accesses properties, uses destructuring or spread, or suspends execution. For example, a call to `tick()` or a getter on `state.tick` could reduce the bound on each iteration and let the loop finish even with a zero step.
 
-Input-dependent edits such as `Math.max` → `Math.min` still run. When a mutant in that helper produces a numeric step of zero or less, each loop update counts toward its hit limit. Reaching the limit reports `Timeout` without a longer retry. A positive step can take more iterations without consuming the helper's hit limit.
+Input-dependent edits such as `Math.max` → `Math.min` still run. When a mutant in that helper or one of its nested callbacks produces a numeric step of zero or less, each loop update counts toward its hit limit. Reaching the limit reports `Timeout` without a longer retry. A positive step can take more iterations without consuming the helper's hit limit.
 
 In the benchmark before `loop-step`, the other two rules removed 18 mutants. Of those, 14 timed out and 4 were killed without the flag. Skipping 10 mutants saved about 2 s (10%) on cookie-es. The differences on pathe and ufo were within noise.
 

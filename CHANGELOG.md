@@ -14,6 +14,7 @@
 - **core:** Skip nonpositive step helpers in simple forward loops (#114)
 - **core:** Stop stalled computed steps at the hit limit without retrying (#114)
 - **core:** Respect loop body calls and resolve step references by scope (#114)
+- **core:** Keep loops with property reads and guard nested step callbacks (#114)
 
 ## 0.5.10 - 2026-12-20
 
