@@ -77,7 +77,16 @@ Split mutant execution across CI jobs with `--shard INDEX/COUNT` (one-based):
 pnpm exec mutator --shard 1/4 -j 2
 ```
 
-Mutant keys are assigned by a stable hash, independently of test timings, execution order and cached results. Every mutant belongs to exactly one shard. All shards must use the same commit, options and shard count. `--since`, `--only`, `--mutants-per-line`, `--time-budget` and `--kill-matrix` still apply; sampling is computed before sharding. Each shard collects its baseline and type-checks only its assigned mutants. Its default snapshots and reports are separate (`.mutator/scopes/*-shard-1-of-4.json` and `.mutator/report/shard-1-of-4/`), and it does not overwrite the unsharded snapshot. Give each shard a different path if you override report or snapshot paths.
+Mutant keys are assigned by a stable hash, independently of test timings, execution order and cached results. Every mutant belongs to exactly one shard. All shards must use the same commit, options and shard count. `--since`, `--only`, `--mutants-per-line`, `--time-budget` and `--kill-matrix` still apply; sampling is computed before sharding. Each shard type-checks only its assigned mutants. Its default snapshots and reports are separate (`.mutator/scopes/*-shard-1-of-4.json` and `.mutator/report/shard-1-of-4/`), and it does not overwrite the unsharded snapshot. Give each shard a different path if you override report or snapshot paths.
+
+Without a snapshot to start from, every shard repeats the whole dry run. Run it once instead, and give the shards its result:
+
+```sh
+pnpm exec mutator --dry-run-only          # one job; writes .mutator/scopes/snapshot.json
+pnpm exec mutator --shard 1/4 -j 2        # each shard, with that file in place
+```
+
+`--dry-run-only` collects coverage and stops: no mutant is type-checked or run, no report is written and no gate applies (a failing baseline still exits 4). A shard reads the unsharded snapshot besides its own. It takes the coverage from the one that leaves fewer test files to collect, and its cached verdicts from its own snapshot, or from the unsharded one when it has none.
 
 Scores, thresholds and kill-matrix statistics cover each shard separately; `--fail-on-survived` and critical-region gates compose across the jobs. This does not produce a merged global score. Use a matrix with `fail-fast: false` so every shard can finish and upload its report. See the [GitHub Actions matrix example](github-action.md#shard-the-workflow).
 

@@ -121,3 +121,28 @@ jobs:
           path: .mutator/report/shard-${{ matrix.shard }}-of-4/
           include-hidden-files: true
 ```
+
+Each shard also restores the unsharded cache of the branch. If the dry run is a large part of a shard's time, add a job that collects it once, and let the shards wait for it:
+
+```yaml
+jobs:
+  dry-run:
+    runs-on: ubuntu-latest
+    env:
+      CI: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - uses: mizchi/mutator@v0.5.7
+        with:
+          args: --dry-run-only
+  mutation:
+    needs: dry-run
+    # As above.
+```
+
+This needs `--dry-run-only` in the project's mutator, and an Action version that restores both caches; older versions restore only the shard's own. Give both jobs the same options and the same `env`: a test file that lists every environment variable, e.g. by starting a child process without `env`, is collected again where the variables differ.

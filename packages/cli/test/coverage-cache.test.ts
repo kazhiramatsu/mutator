@@ -50,6 +50,23 @@ describe('planDryRun', () => {
     expect(merged.sourceCoverageIncomplete).toEqual(new Set());
   });
 
+  test('merging keeps which tests do not infect a weak mutant, and takes it anew from re-collected tests', () => {
+    const weak = (key: string): Mutant => ({ ...mutant(key, 'f'), weak: true });
+    const result = (key: string, notInfectedBy: string[]) => ({
+      key, file: `${root}/src/a.ts`, scopeId: 'f', scopeHash: 'h', status: 'Survived' as const, killedBy: [],
+      coveredBy: ['test/a.spec.ts#t', 'test/b.spec.ts#t', 'test/c.spec.ts#t'], notInfectedBy,
+    });
+    const previous: CliSnapshot = { ...observedSnapshot(), results: [result('one', ['test/a.spec.ts#t', 'test/b.spec.ts#t']), result('two', ['test/c.spec.ts#t']), result('three', [])] };
+    const dry = emptyDryRun();
+    dry.tests = [{ id: 'test/a.spec.ts#t', fingerprint: 'new', durationMs: 1 }];
+    dry.coverage = new Map(['one', 'two', 'three', 'plain'].map((key) => [key, ['test/a.spec.ts#t']]));
+    // a.spec.ts infects `one` now, and does not infect the others; b and c were not re-collected.
+    dry.infected = new Map([['one', ['test/a.spec.ts#t']]]);
+    const testFiles = { 'test/a.spec.ts': 'new', 'test/b.spec.ts': 'h', 'test/c.spec.ts': 'h' };
+    const merged = mergeDryRun({ root, previous, dry, dryFiles: new Set(['test/a.spec.ts']), testFiles, mutants: [weak('one'), weak('two'), weak('three'), mutant('plain', 'f')] });
+    expect(merged.notInfectedBy).toEqual(new Map([['one', ['test/b.spec.ts#t']], ['two', ['test/c.spec.ts#t', 'test/a.spec.ts#t']], ['three', ['test/a.spec.ts#t']]]));
+  });
+
   test('a new source file has no historical dependencies and conservatively re-collects all E2Es', () => {
     const previous = observedSnapshot();
     const m = { ...mutant('new', 'newFunction'), file: `${root}/src/new.ts` };

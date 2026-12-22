@@ -26,7 +26,7 @@ import { ConfigError } from './config.ts';
 import type { MutationProgress } from './progress.ts';
 import type { RunEstimate } from './estimate.ts';
 import { type SpawningTest, childProcessReach, isFile, possiblyInChildProcess } from './child-process.ts';
-import { type CliSnapshot, type MergedDryRun, mergeDryRun, planDryRun, testFileHashes } from './coverage-cache.ts';
+import { type CliSnapshot, type DryRunPlan, type MergedDryRun, mergeDryRun, planDryRun, testFileHashes } from './coverage-cache.ts';
 import { executeJobs } from './execute.ts';
 import { changedFiles } from './git.ts';
 import { type KillMatrixAnalysis, analyzeKillMatrix } from './kill-matrix.ts';
@@ -40,7 +40,7 @@ import { snapshotFiles } from './snapshot-store.ts';
 import { score } from './status.ts';
 import { type Job, applyTypecheck, classifyPlan, settleByTypecheck } from './tally.ts';
 import type { TimeoutRetries } from './timeout-retry.ts';
-import { type DetectionRegression, type SelectionReason, type TestChanges, changedTestIds, compareTests, reviewDetections, reviewTestChanges, testChangeSelection } from './test-impact.ts';
+import { type DetectionRegression, type SelectionReason, type TestChanges, changedTestIds, compareTests, priorDetectionsOf, reviewDetections, reviewTestChanges, testChangeSelection } from './test-impact.ts';
 import { type EarlyTypecheck, type StreamedTypecheck, type TypecheckResult, TS_FILE, namedTsconfig, startTypecheck, streamTypecheck, typecheckJobs } from './typecheck.ts';
 
 export interface RunOptions {
@@ -114,6 +114,8 @@ export interface RunOptions {
   arid?: InstrumentOptions['arid'];
   /** Collect coverage from every test file. Also refresh verdicts on Jest, which cannot track test helpers. */
   fullDryRun?: boolean;
+  /** Stop before the first mutant run: the mutants to run stay Pending, for later runs or the shards, which start from this snapshot. */
+  dryRunOnly?: boolean;
   /** Parallel runner sessions running mutants (default: half the CPUs). */
   concurrency?: number;
   /** Total active test workers across all sessions in this invocation. */
@@ -285,29 +287,51 @@ export async function runMutation(options: RunOptions): Promise<Report> {
     const envHash = environmentHash(root, mutationSettings({ ...options, root }, { runner, arid, plugins }), envFiles);
     const paths = snapshotFiles(root, options, envHash);
     const snapshotPath = paths[0]!;
-    let previous: CliSnapshot | undefined;
-    for (const path of paths) {
-      previous = readSnapshot(path, root) as CliSnapshot | undefined;
-      if (previous) break;
-    }
-    const valid = previous !== undefined && previous.toolVersion === SNAPSHOT_VERSION && previous.envHash === envHash && previous.index !== undefined;
+    const readFirst = (candidates: readonly string[]): CliSnapshot | undefined => {
+      for (const path of candidates) {
+        const snapshot = readSnapshot(path, root) as CliSnapshot | undefined;
+        if (snapshot) return snapshot;
+      }
+      return undefined;
+    };
     // Only the current version may supply execution, coverage or type-check caches.
-    const reusable = valid ? previous : undefined;
-    const comparison = reusable ?? legacyComparison(previous, envHash);
+    const ifValid = (snapshot: CliSnapshot | undefined) =>
+      snapshot?.toolVersion === SNAPSHOT_VERSION && snapshot.envHash === envHash && snapshot.index !== undefined ? snapshot : undefined;
+    const previous = readFirst(paths);
+    const own = ifValid(previous);
+    // A shard also starts from the unsharded snapshot, which it only reads: one job can collect the coverage for all of them.
+    const { shard: _shard, ...unsharded } = options;
+    const previousWhole = shard && !options.snapshotPath ? readFirst(snapshotFiles(root, unsharded, envHash)) : undefined;
+    const whole = ifValid(previousWhole);
+    // The previous snapshot when it can be reused; every consumer of its verdicts below goes through this.
+    const reusable = own ?? whole;
+    const known = [own, whole, legacyComparison(previous, envHash), legacyComparison(previousWhole, envHash)].filter((snapshot) => snapshot !== undefined);
+    const comparison = known[0];
     // Jest cannot tell whether an untracked helper changed the outcome of a test that
     // still covers the same mutants. An explicit refresh must execute those mutants again.
     const refreshVerdicts = runner === 'jest' && options.fullDryRun;
     const previousVerdicts = refreshVerdicts ? undefined : reusable;
-    if (!previous && !options.snapshotPath && (options.include !== undefined || options.exclude !== undefined)) {
+    if (!previous && !whole && !options.snapshotPath && (options.include !== undefined || options.exclude !== undefined)) {
       const { include: _include, exclude: _exclude, ...unscoped } = options;
       const defaults = snapshotFiles(root, unscoped, envHash);
       if (paths[0] !== defaults[0] && defaults.some((path) => existsSync(path))) {
         log('no cached results for this --include/--exclude selection: each selection keeps its own snapshot (.mutator/scopes/), so this run starts cold');
       }
     }
-    // Hash each test file with the helpers it imported last time: editing a helper re-collects the file.
-    const testFiles = testFileHashes(root, testFileList, reusable?.deps ?? {}, mutated, { reads: reusable?.reads ?? {}, env: reusable?.env ?? {} });
-    let dryPlan = planDryRun({ root, previous, valid, testFiles, sources, resolve: importResolver(files) });
+    const planFrom = (snapshot: CliSnapshot | undefined) => {
+      // Hash each test file with the helpers it imported last time: editing a helper re-collects the file.
+      const testFiles = testFileHashes(root, testFileList, snapshot?.deps ?? {}, mutated, { reads: snapshot?.reads ?? {}, env: snapshot?.env ?? {} });
+      return { snapshot, testFiles, dryPlan: planDryRun({ root, previous: snapshot, valid: snapshot !== undefined, testFiles, sources, resolve: importResolver(files) }) };
+    };
+    // Verdicts are judged by what changed since they were cached; coverage may come from a newer snapshot.
+    const fromVerdicts = planFrom(reusable);
+    const start = own && whole ? fewerFiles(fromVerdicts, planFrom(whole)) : fromVerdicts;
+    const { snapshot: collected, testFiles } = start;
+    let { dryPlan } = start;
+    const { dryPlan: affected } = fromVerdicts;
+    const typecheckCache = own?.typecheck ?? whole?.typecheck;
+    // A dry run for all shards leaves the type check to them: each checks only the mutants it runs.
+    const typechecking = options.dryRunOnly ? false : options.typecheck ?? 'auto';
     if (dryPlan.all && !options.fullDryRun && options.include?.length && session.relatedTestFiles) {
       const related = await session.relatedTestFiles(files);
       if (related) {
@@ -326,13 +350,13 @@ export async function runMutation(options: RunOptions): Promise<Report> {
     const skipped = lines && skippedInDiff(root, lines);
     // Sampled over every mutant, not only those needing a run: the choice must not depend on the cache.
     const sampled = options.mutantsPerLine !== undefined ? selectPerLine(mutants, options.mutantsPerLine) : undefined;
-    early = touched && options.typecheck !== false ? startTypecheck(root, mutants.filter((m) => owns(m.key) && m.ignored === undefined && TS_FILE.test(m.file) && touched.has(m.key) && (!sampled || sampled.has(m.key))), { cache: reusable?.typecheck, preferBun, tsconfig }) : undefined;
+    early = touched && typechecking !== false ? startTypecheck(root, mutants.filter((m) => owns(m.key) && m.ignored === undefined && TS_FILE.test(m.file) && touched.has(m.key) && (!sampled || sampled.has(m.key))), { cache: typecheckCache, preferBun, tsconfig }) : undefined;
     const dryStarted = performance.now();
     const dry = await session.dryRun(collectFiles?.map((f) => join(root, f)));
     const dryRunMs = performance.now() - dryStarted;
     if (dryFiles.size > 0) log(`dry run finished in ${(dryRunMs / 1000).toFixed(1)}s`);
     if (dry.failed.length > 0) throw new BaselineError(formatBaselineFailure(dry, root));
-    const merged = mergeDryRun({ root, previous: reusable, dry, dryFiles, testFiles, mutants });
+    const merged = mergeDryRun({ root, previous: collected, dry, dryFiles, testFiles, mutants });
     // Re-hash with the dependencies just observed, and derive test fingerprints from the file hashes.
     const finalTestFiles = testFileHashes(root, testFileList, Object.fromEntries(merged.deps), mutated, { reads: Object.fromEntries(merged.reads), env: Object.fromEntries(merged.env) });
     for (const test of merged.tests) {
@@ -347,19 +371,18 @@ export async function runMutation(options: RunOptions): Promise<Report> {
       coverage: merged.coverage,
       staticKeys: merged.staticKeys,
       staticTests: staticTestsOf(merged),
-      // Infection is known only for the tests this dry run executed.
-      ...(dry.infected ? { infection: { infected: dry.infected, observed: new Set(dry.tests.map((t) => t.id)) } } : {}),
+      infection: { infected: infectingTests(merged), observed: new Set(merged.tests.map((t) => t.id)) },
       previous: previousVerdicts,
       toolVersion: SNAPSHOT_VERSION,
       envHash,
       ...(options.callGraph ? { related: relatedScopes(buildCallGraph(graphSources, importResolver(files))) } : {}),
-      ...(dryPlan.all ? {} : { affected: { tests: new Set([...testsOf(merged.tests, new Set(dryPlan.stale)), ...(dryPlan.affectedTests ?? [])]), scopes: new Set(dryPlan.impacted) } }),
+      ...(affected.all ? {} : { affected: { tests: new Set([...testsOf(merged.tests, new Set(affected.stale)), ...(affected.affectedTests ?? [])]), scopes: new Set(affected.impacted) } }),
       options: { ...(options.timeoutFactor ? { timeoutFactor: options.timeoutFactor } : {}), ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}) },
       ...(options.killMatrix ? { killMatrix: true } : {}),
     });
 
     const diffFiles = options.includeTestChanges && options.since ? new Set(changedFiles(root, options.since, { untracked: true })) : undefined;
-    const priorDetections = [...(comparison?.testReview?.regressions ?? []), ...(comparison?.testReview?.pendingRechecks ?? [])];
+    const priorDetections = priorDetectionsOf(known, mutants);
     const priorSelection: SelectionReason[] = [
       ...(comparison?.testReview?.selection ?? []),
       ...priorDetections.map((r) => ({ key: r.key, reason: 'changedTest' as const, tests: r.previousKillers })),
@@ -394,11 +417,11 @@ export async function runMutation(options: RunOptions): Promise<Report> {
     const deadline = options.timeBudget !== undefined ? started + options.timeBudget * 1000 : undefined;
     // Without a deadline, an early check or Bun's batch checker, type checking runs alongside mutant
     // execution: jobs are checked in the order they start, and each waits only for its own batch.
-    const alongside = jobs.length > 0 && (options.typecheck ?? 'auto') === 'auto' && !early && deadline === undefined && !preferBun;
+    const alongside = jobs.length > 0 && typechecking === 'auto' && !early && deadline === undefined && !preferBun;
     let typecheck: TypecheckResult = { errors: new Map(), equivalent: new Map(), unchecked: new Set(), timedOut: new Set() };
     if (!alongside) {
-      typecheck = await typecheckJobs(root, options.typecheck ?? 'auto', [...jobs.map((j) => j.entry.mutant), ...undecided], log, { early, cache: reusable?.typecheck, deadline, preferBun, tsconfig });
-      applyTypecheck(tally, jobs, notInfected, typecheck, unreached);
+      typecheck = await typecheckJobs(root, typechecking, [...jobs.map((j) => j.entry.mutant), ...undecided], log, { early, cache: typecheckCache, deadline, preferBun, tsconfig });
+      applyTypecheck(tally, jobs, options.dryRunOnly ? [] : notInfected, typecheck, unreached);
     }
     const decided = [...(typecheck.errors.size ? [`${typecheck.errors.size} do not type-check`] : []), ...(typecheck.equivalent.size ? [`${typecheck.equivalent.size} equivalent by types`] : [])];
     const fileOverheadMs = Math.max(100, (dryRunMs - dry.tests.reduce((sum, t) => sum + t.durationMs, 0)) / Math.max(1, dryFiles.size));
@@ -416,7 +439,7 @@ export async function runMutation(options: RunOptions): Promise<Report> {
     const resumed = jobs.length - remaining.length;
     // Mutants restored from the checkpoint go last: only their cache entry needs them.
     const pendingJobs = new Set(remaining);
-    const checking = alongside ? streamTypecheck(root, [...remaining, ...jobs.filter((j) => !pendingJobs.has(j))].map((j) => j.entry.mutant).concat(undecided), log, { cache: reusable?.typecheck, tsconfig }) : undefined;
+    const checking = alongside ? streamTypecheck(root, [...remaining, ...jobs.filter((j) => !pendingJobs.has(j))].map((j) => j.entry.mutant).concat(undecided), log, { cache: typecheckCache, tsconfig }) : undefined;
     stream = checking;
     // Verdicts the type-check cache already holds settle now: those mutants are not "to run".
     let cachedVerdicts = 0;
@@ -431,8 +454,13 @@ export async function runMutation(options: RunOptions): Promise<Report> {
     }
     const cachedNote = cachedVerdicts ? `${cachedVerdicts} decided by the cached type check` : undefined;
     const notes = [...decided, ...(cachedNote ? [cachedNote] : [])];
-    log(`${assigned.length} mutants, ${remaining.length} to run${notes.length ? ` (${notes.join(', ')})` : ''}${alongside && remaining.length ? ', type-checked alongside' : ''}`);
+    log(`${assigned.length} mutants, ${remaining.length} to run${notes.length ? ` (${notes.join(', ')})` : ''}${alongside && remaining.length ? ', type-checked alongside' : ''}${options.dryRunOnly ? ', left to later runs (--dry-run-only)' : ''}`);
     if (resumed) log(`resumed ${resumed}/${jobs.length} mutants from checkpoint, ${remaining.length} left to run`);
+    if (options.dryRunOnly) {
+      // What weak mutation decides is left open too: whether it compiles is not known yet.
+      for (const index of [...notInfected, ...remaining.map((job) => job.index)]) tally.skip(index, report[index]!.mutant, report[index]!.coveredBy);
+      remaining = [];
+    }
     const precheck = checking && (async (job: Job) => {
       const verdict = await checking.verdict(job.entry.mutant.key);
       if (verdict) settleByTypecheck(tally, job, verdict);
@@ -466,7 +494,7 @@ export async function runMutation(options: RunOptions): Promise<Report> {
         if (focus) e.focus = focus;
       }
     }
-    const { regressions, history } = reviewDetections(comparison?.results ?? [], report, priorDetections, comparison !== reusable);
+    const { regressions, history } = reviewDetections(comparison?.results ?? [], report, priorDetections, options.dryRunOnly || comparison !== reusable);
     if (diffFiles || regressions.length || history.pendingRechecks || comparison?.testReview) {
       snapshot.testReview = {
         selection: diffFiles ? selectionReasons : comparison?.testReview?.selection ?? [],
@@ -474,7 +502,8 @@ export async function runMutation(options: RunOptions): Promise<Report> {
         ...history,
       };
     }
-    if (typecheck.cache) snapshot.typecheck = typecheck.cache;
+    const typeVerdicts = typecheck.cache ?? (options.dryRunOnly ? typecheckCache : undefined);
+    if (typeVerdicts) snapshot.typecheck = typeVerdicts;
     writeSnapshot(snapshotPath, snapshot, root);
     if (!options.snapshotPath && !shard) publishSnapshot(snapshotPath, join(root, '.mutator/snapshot.json'));
     checkpoint?.finish();
@@ -537,7 +566,23 @@ function selectOnly(only: ReadonlySet<string>, since: ReadonlyMap<string, 'diff'
   return out;
 }
 
+/** Of two starting points, the one that leaves fewer test files to collect (the first when equal). */
+function fewerFiles<T extends { dryPlan: DryRunPlan }>(a: T, b: T): T {
+  const size = ({ dryPlan }: T) => (dryPlan.all ? Infinity : dryPlan.files.length);
+  return size(b) < size(a) ? b : a;
+}
+
 const testsOf = (tests: readonly TestInfo[], files: ReadonlySet<string>) => new Set(tests.map((t) => t.id).filter((id) => files.has(testFileOf(id))));
+
+/** Mutant key -> covering tests that infect it, as far as is known: all but those seen not to. */
+function infectingTests({ coverage, notInfectedBy }: MergedDryRun): Map<string, string[]> {
+  const out = new Map(coverage);
+  for (const [key, tests] of notInfectedBy) {
+    const not = new Set(tests);
+    out.set(key, coverage.get(key)!.filter((t) => !not.has(t)));
+  }
+  return out;
+}
 
 /** Static mutant key -> tests of the test files whose module loading executed it. */
 function staticTestsOf(merged: MergedDryRun): Map<string, string[]> {

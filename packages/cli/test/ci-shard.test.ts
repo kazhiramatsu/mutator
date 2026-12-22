@@ -84,14 +84,11 @@ test('shards partition a full run, retain their own caches, and compose with sam
   expect(statuses(sampledParts.flatMap((p) => p.entries))).toEqual(statuses(sampled.entries));
 });
 
-test.each([
-  ['only other shards mutate', []],
-  // Then `v * 2` is the only mutant of `pick`, and no test reaches it.
-  ['has no mutant', ['BlockStatement', 'ConditionalExpression', 'FnValue']],
-])('a cached shard re-runs a mutant when its tests also run changed code that %s', { timeout: 120_000 }, async (_, excludedMutators) => {
+/** A project of two test files (one without `flagTest`) over one source; `source(x)` writes the source with `x` as what `pick` returns without the flag. */
+function flagProject({ flagTest = true } = {}) {
   const tmp = join(import.meta.dirname, '../../../.tmp');
   mkdirSync(tmp, { recursive: true });
-  const root = mkdtempSync(join(tmp, 'ci-shard-edit-'));
+  const root = mkdtempSync(join(tmp, 'ci-shard-flag-'));
   roots.push(root);
   mkdirSync(join(root, 'src'));
   mkdirSync(join(root, 'test'));
@@ -107,8 +104,17 @@ export function pick(flag: boolean, v: number): number {
 `);
   source('0');
   writeFileSync(join(root, 'vitest.config.ts'), "import { defineConfig } from 'vitest/config';\nexport default defineConfig({ test: { include: ['test/**/*.test.ts'] } });\n");
-  if (!excludedMutators.length) writeFileSync(join(root, 'test/flag.test.ts'), "import { expect, test } from 'vitest';\nimport { pick } from '../src/a.ts';\ntest('flag', () => { expect(pick(true, 3)).toBe(6); });\n");
+  if (flagTest) writeFileSync(join(root, 'test/flag.test.ts'), "import { expect, test } from 'vitest';\nimport { pick } from '../src/a.ts';\ntest('flag', () => { expect(pick(true, 3)).toBe(6); });\n");
   writeFileSync(join(root, 'test/otherwise.test.ts'), "import { expect, test } from 'vitest';\nimport { pass, pick } from '../src/a.ts';\ntest('otherwise', () => { expect([0, 6]).toContain(pick(false, pass(5))); });\n");
+  return { root, source };
+}
+
+test.each([
+  ['only other shards mutate', []],
+  // Then `v * 2` is the only mutant of `pick`, and no test reaches it.
+  ['has no mutant', ['BlockStatement', 'ConditionalExpression', 'FnValue']],
+])('a cached shard re-runs a mutant when its tests also run changed code that %s', { timeout: 120_000 }, async (_, excludedMutators) => {
+  const { root, source } = flagProject({ flagTest: !excludedMutators.length });
   const base = { root, concurrency: 1, typecheck: false, excludedMutators } as const;
   const full = await runMutation({ ...base, snapshotPath: join(root, '.mutator/full.json') });
   const key = (original: string, replacement: string) => full.entries.find(({ mutant: m }) => m.original === original && m.replacement === replacement)!.mutant.key;
@@ -123,4 +129,49 @@ export function pick(flag: boolean, v: number): number {
   expect(await entry()).toMatchObject({ status: 'Survived', source: 'run' });
   source('v');
   expect(await entry()).toMatchObject({ status: 'Killed', source: 'run', killedBy: ['test/otherwise.test.ts#otherwise'] });
+});
+
+test('shards start from the snapshot of a --dry-run-only run: no dry run, the same verdicts', { timeout: 120_000 }, async () => {
+  const { root, source } = flagProject();
+  // `s === undefined -> false` makes no difference to the test (weak mutation decides it), and does not compile.
+  writeFileSync(join(root, 'src/b.ts'), "export function sum(a: number, b: number): number {\n  return a + b;\n}\nexport function len(s: string | undefined): number {\n  if (s === undefined) {\n    return 0;\n  }\n  return s.length;\n}\n");
+  writeFileSync(join(root, 'test/sum.test.ts'), "import { expect, test } from 'vitest';\nimport { len, sum } from '../src/b.ts';\ntest('sum', () => { expect(sum(1, 2)).toBe(3); expect(len('x')).toBe(1); });\n");
+  writeFileSync(join(root, 'tsconfig.json'), '{ "compilerOptions": { "strict": true, "module": "nodenext", "allowImportingTsExtensions": true, "noEmit": true, "types": [] }, "include": ["src"] }');
+  const base = { root, concurrency: 1 } as const;
+  const messages: string[] = [];
+  const run = (options: Partial<Parameters<typeof runMutation>[0]> = {}) => { messages.length = 0; return runMutation({ ...base, ...options, log: (message) => messages.push(message) }); };
+  const statuses = (reports: Awaited<ReturnType<typeof run>>[]) => Object.fromEntries(reports.flatMap((r) => r.entries).map((e) => [e.mutant.key, `${e.status} ${e.reason ?? ''}`]).sort());
+  const shards = (options = {}) => [1, 2].reduce(async (done, index) => [...await done, await run({ ...options, shard: { index, total: 2 } })], Promise.resolve<Awaited<ReturnType<typeof run>>[]>([]));
+
+  const prepared = await run({ dryRunOnly: true });
+  expect(prepared.executed).toBe(0);
+  expect(prepared.dryRunFiles).toHaveLength(3);
+  expect(new Set(prepared.entries.map((e) => e.status))).toContain('Pending');
+  expect(new Set(prepared.entries.map((e) => e.status))).not.toContain('Killed');
+  expect(messages.join('\n')).toMatch(/\d+ mutants, \d+ to run.*left to later runs \(--dry-run-only\)/);
+  const typechecks = () => messages.filter((m) => m.startsWith('typecheck'));
+  expect(typechecks()).toEqual([]);
+
+  const parts = await shards();
+  expect(parts.map((p) => p.dryRunFiles)).toEqual([[], []]);
+  expect(parts.every((p) => p.executed > 0)).toBe(true);
+  const cold = statuses([await run({ snapshotPath: join(root, '.mutator/cold.json') })]);
+  expect(typechecks()).toHaveLength(1);
+  expect(statuses(parts)).toEqual(cold);
+
+  // It keeps the type verdicts of the runs before it.
+  expect(statuses([await run()])).toEqual(cold);
+  await run({ dryRunOnly: true });
+  await run();
+  expect(typechecks()).toEqual([]);
+
+  // After an edit, a shard takes the coverage from the new unsharded snapshot, and keeps its own verdicts that still hold.
+  source('v');
+  expect((await run({ dryRunOnly: true })).dryRunFiles).toEqual(['test/flag.test.ts', 'test/otherwise.test.ts']);
+  const edited = await shards();
+  expect(edited.map((p) => p.dryRunFiles)).toEqual([[], []]);
+  // (static: decided by the type check)
+  const sources = edited.flatMap((p) => p.entries).filter((e) => e.source !== 'static').map((e) => [e.mutant.file.endsWith('b.ts') ? 'b.ts' : 'a.ts', e.source].join(' '));
+  expect([...new Set(sources)].sort()).toEqual(['a.ts run', 'b.ts reuse']);
+  expect(statuses(edited)).toEqual(statuses([await run({ snapshotPath: join(root, '.mutator/cold-edited.json') })]));
 });

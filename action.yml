@@ -68,7 +68,8 @@ runs:
           else COMMAND="npx --yes @mizchi/mutator@$VERSION"; fi
         fi
         # One cache entry per run; restore from this ref first, then from the base branch.
-        prefix="mutator-$RUNNER_OS-$(printf '%s' "$DIR" | tr -c 'A-Za-z0-9._-' _)"
+        unsharded="mutator-$RUNNER_OS-$(printf '%s' "$DIR" | tr -c 'A-Za-z0-9._-' _)"
+        prefix="$unsharded"
         if [ -n "$SHARD" ]; then prefix="$prefix-shard-$(printf '%s' "$SHARD" | tr '/' '-')"; fi
         {
           echo "since=$SINCE"
@@ -78,6 +79,9 @@ runs:
           echo "key=$prefix-$GITHUB_REF-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           echo "restore-ref=$prefix-$GITHUB_REF-"
           echo "restore-base=$prefix-refs/heads/$BRANCH-"
+          echo "unsharded-key=$unsharded-$GITHUB_REF-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          echo "unsharded-ref=$unsharded-$GITHUB_REF-"
+          echo "unsharded-base=$unsharded-refs/heads/$BRANCH-"
         } >> "$GITHUB_OUTPUT"
     - name: Restore the snapshot
       if: inputs.cache == 'true'
@@ -88,6 +92,17 @@ runs:
         restore-keys: |
           ${{ steps.resolve.outputs.restore-ref }}
           ${{ steps.resolve.outputs.restore-base }}
+    # A shard starts from this one too, e.g. from the --dry-run-only job it waited for. Restored
+    # second: the shard's own cache holds the copy of its previous run.
+    - name: Restore the unsharded snapshot
+      if: inputs.cache == 'true' && inputs.shard != ''
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.resolve.outputs.path }}
+        key: ${{ steps.resolve.outputs.unsharded-key }}
+        restore-keys: |
+          ${{ steps.resolve.outputs.unsharded-ref }}
+          ${{ steps.resolve.outputs.unsharded-base }}
     - name: Run mutator
       shell: bash
       working-directory: ${{ inputs.working-directory }}

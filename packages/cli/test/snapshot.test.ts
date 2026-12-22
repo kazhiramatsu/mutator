@@ -19,6 +19,8 @@ const results: MutantResult[] = Array.from({ length: 2000 }, (_, i) => ({
   ...(i % 3 === 1 && i % 4 < 2 ? { reason: 'notInfected' as const } : {}),
   // Killed by a --kill-matrix run, with or without a duration.
   ...(i % 3 === 0 && i % 5 < 2 ? { matrix: true as const } : {}),
+  // Weak mutants, with or without a duration, a reason and a matrix.
+  ...(i % 3 < 2 && i % 7 < 3 ? { notInfectedBy: tests.slice(i % 150, (i % 150) + 40).filter((_, n) => n % 4 === 0).map((t) => t.id) } : {}),
 }));
 const snapshot: RunSnapshot & { extra: { nested: string[] } } = { toolVersion: 'v', envHash: 'e', tests, results, extra: { nested: ['kept as is'] } };
 

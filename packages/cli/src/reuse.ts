@@ -166,7 +166,11 @@ export function buildSnapshot(
   const aliveScopes = merged.sourceCoverage ? new Set(Object.entries(scopes).flatMap(([file, entries]) => Object.keys(entries).map((id) => `${file}#${id}`))) : undefined;
   return {
     ...core,
-    results: core.results.filter((result) => !run.typecheckTimedOut.has(result.key)),
+    results: core.results.filter((result) => !run.typecheckTimedOut.has(result.key)).map((result) => {
+      const { notInfectedBy: _previous, ...rest } = result;
+      const notInfectedBy = merged.notInfectedBy.get(result.key);
+      return notInfectedBy ? { ...rest, notInfectedBy } : rest;
+    }),
     envFiles: run.envFiles,
     testFiles: run.testFiles,
     deps: Object.fromEntries(merged.deps),

@@ -28,6 +28,7 @@ Pin the action to a full version tag and update it explicitly when upgrading. Ta
 |---|---|---|
 | `since` | the pull request's base commit | `--since` ref; outside pull requests a full run. Pass `${{ github.event.before }}` on pushes to run only the pushed commits |
 | `args` | | extra arguments, e.g. `--time-budget 600 --fail-on-survived` |
+| `shard` | | `INDEX/COUNT` from a job matrix, passed as `--shard`. When the dry run dominates, a job with `args: --dry-run-only` that the shards `needs` collects it once for all of them |
 | `working-directory` | `.` | project root |
 | `cache` | `true` | restore and save `.mutator/` (this ref first, then the base branch) |
 | `command` | `node_modules/.bin/mutator`, else `npx @mizchi/mutator@<version>` | how to run the CLI |

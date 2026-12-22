@@ -15,7 +15,7 @@ import { formatSkipped, listSkipped } from './skipped.ts';
 import { terminalProgress } from './progress.ts';
 import { formatAnnotations, formatSummary, oneLine } from './report.ts';
 import { SnapshotError } from './reuse.ts';
-import { BaselineError, listMutants, runMutation } from './run.ts';
+import { BaselineError, type Report, listMutants, runMutation } from './run.ts';
 import { selectTestsSince } from './select-tests.ts';
 import { reapOrphans, recordProcesses } from './orphans.ts';
 import { stopDescendantsOnTermination } from './terminate.ts';
@@ -54,6 +54,8 @@ const USAGE = `usage: mutator [options]
   --max-workers <n>    total test workers across sessions, including the dry run
   --shard <index/count>  CI partition of mutant keys, e.g. 1/4 (one-based; independent cache/report)
   --full-dry-run       collect coverage from every test file (Jest also refreshes mutant verdicts)
+  --dry-run-only       collect coverage and stop: later runs, and every --shard, start from this
+                       snapshot (no type check, no report, no quality gate)
   --experimental-callgraph  after edits, re-run only survivors connected to changed code
                        in the static call graph (faster, may miss value flows through tests)
   --no-arid            also run mutants in logging-only code (console.*, logger.*, *.debug, ...)
@@ -157,6 +159,8 @@ try {
     log: (message) => console.error(message),
     ...terminal,
   });
+  // Most mutants have no verdict yet: nothing to report or to gate.
+  if (options.run.dryRunOnly) await exit(reportUnknownKeys(report) ? 1 : 0);
   const critical = criticalMutants(report.entries, root, options.critical);
   if (critical.length > 0) report.criticalMutants = critical;
   if (reporters.has('text')) console.log(formatSummary(report, root, options.thresholds));
@@ -181,10 +185,7 @@ try {
     const annotations = formatAnnotations(report, root);
     if (annotations) console.log(annotations);
   }
-  if (report.unknownKeys) {
-    console.error(`--only: no mutant with key ${report.unknownKeys.join(', ')}`);
-    await exit(1);
-  }
+  if (reportUnknownKeys(report)) await exit(1);
   const failures = qualityGate(report, options);
   for (const failure of failures) console.error(`quality gate failed: ${failure}`);
   await exit(failures.length > 0 ? 2 : 0);
@@ -225,6 +226,12 @@ async function exit(code: number): Promise<never> {
 }
 
 /** `mutator accept <key>... --reason <text>`: records undetected mutants as accepted, with where they are. */
+/** Whether --only named a mutant that does not exist, after saying so. */
+function reportUnknownKeys({ unknownKeys }: Report): boolean {
+  if (unknownKeys) console.error(`--only: no mutant with key ${unknownKeys.join(', ')}`);
+  return unknownKeys !== undefined;
+}
+
 async function accept(argv: string[]): Promise<void> {
   const { keys, reason, values } = parseAcceptCli(argv);
   if (keys.length === 0 || !reason) throw new ConfigError('accept: give the mutant keys (from --reporter agent, or the `id`s in mutation.json) and --reason <text>');

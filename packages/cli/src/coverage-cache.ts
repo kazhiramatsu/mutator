@@ -393,7 +393,9 @@ export function planDryRun(input: {
 
 const sorted = (files: ReadonlySet<string>, testFiles: Readonly<Record<string, string>>) => [...files].filter((f) => f in testFiles).sort();
 
-export type MergedDryRun = Omit<DryRunResult, 'failed' | 'failures' | 'spawns' | 'reads' | 'env'> & {
+export type MergedDryRun = Omit<DryRunResult, 'failed' | 'failures' | 'infected' | 'spawns' | 'reads' | 'env'> & {
+  /** Weak mutation: mutant key -> covering tests seen not to infect it. */
+  notInfectedBy: Map<string, string[]>;
   spawns: Map<string, SpawnedCommand[]>;
   reads: Map<string, string[]>;
   env: Map<string, string[]>;
@@ -427,6 +429,18 @@ export function mergeDryRun(input: {
 
   const coverage = previous ? mergeCoverage(previous, dry.coverage, dropped, mutants) : new Map(dry.coverage);
   for (const [key, ids] of coverage) if (ids.length === 0) coverage.delete(key);
+
+  // Of a re-collected test this run says whether it infects a mutant; of the others the previous one.
+  const observed = new Set(dry.infected ? dry.tests.map((t) => t.id) : []);
+  const before = new Map(previous?.results.map((r) => [r.key, r.notInfectedBy]));
+  const notInfectedBy = new Map<string, string[]>();
+  for (const { key, weak } of mutants) {
+    if (!weak) continue;
+    const infecting = new Set(dry.infected?.get(key));
+    const known = new Set(before.get(key));
+    const ids = (coverage.get(key) ?? []).filter((t) => (observed.has(t) ? !infecting.has(t) : known.has(t)));
+    if (ids.length > 0) notInfectedBy.set(key, ids);
+  }
 
   const alive = new Set(mutants.map((m) => m.key));
   const staticByFile = new Map(dry.staticByFile);
@@ -464,5 +478,5 @@ export function mergeDryRun(input: {
     for (const id of previous?.sourceCoverageIncomplete ?? []) if (keptModule(previous?.index[id]?.module)) sourceCoverageIncomplete!.add(id);
     if (!dry.sourceCoverage) for (const test of dry.tests) sourceCoverageIncomplete!.add(test.id);
   }
-  return { tests, coverage, staticKeys, hits, index, staticByFile, deps, spawns, reads, env, ...(sourceCoverage ? { sourceCoverage, sourceCoverageIncomplete: sourceCoverageIncomplete! } : {}) };
+  return { tests, coverage, notInfectedBy, staticKeys, hits, index, staticByFile, deps, spawns, reads, env, ...(sourceCoverage ? { sourceCoverage, sourceCoverageIncomplete: sourceCoverageIncomplete! } : {}) };
 }

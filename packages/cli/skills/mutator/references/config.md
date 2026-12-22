@@ -61,7 +61,7 @@ export default defineConfig({
 | `critical` | `--critical <glob>` | every mutant in these files must run and be killed or accepted, otherwise exit 2 (also when `--time-budget` leaves one unrun); also `// mutator-critical` before a function |
 | `killMatrix` | `--kill-matrix` | run every covering test per mutant and report tests that kill nothing or are subsumed (slow, occasional) |
 
-Command-line only: `--root <dir>` (project root), `--only <key>` (run and report just this mutant; repeatable), `--config-file <file>`.
+Command-line only: `--root <dir>` (project root), `--only <key>` (run and report just this mutant; repeatable), `--dry-run-only` (collect coverage and stop: later runs and every `--shard` start from the snapshot it writes), `--config-file <file>`.
 
 ## In the source
 
