@@ -1,3 +1,4 @@
+import { stripTypeScriptTypes } from 'node:module';
 import vm from 'node:vm';
 import { describe, expect, test } from 'vitest';
 import { instrument } from '../src/instrument.ts';
@@ -78,6 +79,42 @@ describe('computed loop steps', () => {
     expect(steps(arrow).map((s) => s.replacement)).toEqual(['0', '-1']);
   });
 
+  test('keeps terminating mutants when a call moves the bound', () => {
+    const src = source.replace('export ', '').replace(loop, `
+      function tick() { count++; n -= 2; }
+      for (let x = 0; x < n; x += step) tick();
+    `) + '\nsamples(4);';
+    const { code, mutants } = instrument('sample.ts', src, { skipHangs: true });
+    const js = stripTypeScriptTypes(code);
+    const run = (active: string | null) => vm.runInNewContext(js, { __mutator__: { active, collect: false, hits: 0, hitLimit: 2 } }, { timeout: 300 });
+    expect(run(null)).toBe(2);
+    for (const [value, expected] of [[0, 2], [-1, 4]]) {
+      const mutant = mutants.find((m) => m.mutator === 'FnValue' && m.replacement === `{ return ${value}; }`);
+      expect(mutant).toBeDefined();
+      expect(run(mutant!.key)).toBe(expected);
+    }
+  });
+
+  test.each([
+    ['parameter', 'function other(step: number) { return step; }'],
+    ['property', 'const options = { step: 1 }; options.step;'],
+    ['another initializer', 'function other() { const step = next(); return step; }'],
+    ['shadowed helper', 'function other(stride: () => number) { return stride(); }'],
+    ['nested binding', 'const other = ({ step }: { step: number }) => step;'],
+  ])('ignores an unrelated name (%s)', (_, extra) => {
+    expect(steps(source + '\n' + extra).map((s) => s.replacement)).toEqual(['{ return 0; }', '{ return -1; }']);
+  });
+
+  test('resolves a captured step to its own block even when declared later', () => {
+    const nested = '{ const read = () => step; const step = next(); read(); }';
+    expect(steps(source.replace('let count', nested + ' let count'))).toHaveLength(2);
+  });
+
+  test('tracks two independent loops with the same step name', () => {
+    const other = source.replaceAll('stride', 'otherStride').replace('samples', 'otherSamples');
+    expect(steps(source + '\n' + other)).toHaveLength(4);
+  });
+
   test('an input-dependent step counts against the hit limit only when it stops progress', () => {
     const js = `function stride(n) { return Math.max(1, Math.floor(n / 10)); }
       const step = stride(width);
@@ -106,8 +143,15 @@ describe('computed loop steps', () => {
     ['early return', 'count++;', '{ if (count++ > 5) return count; }'],
     ['progress in body', 'count++;', '{ count++; x++; }'],
     ['moving bound', 'count++;', '{ count++; n -= 2; }'],
+    ['redeclared bound', 'count++;', '{ count++; var n = -100; }'],
+    ['method call', 'count++;', 'state.tick();'],
     ['guarded step', 'let count', 'if (step <= 0) return 0; let count'],
+    ['shorthand property', 'let count', 'const options = { step }; let count'],
+    ['computed key', 'let count', 'const options = { [step]: 1 }; let count'],
+    ['captured step', 'let count', 'const read = () => step; let count'],
+    ['switch guard', 'let count', 'switch (step) { case 0: const step = 9; return step; } let count'],
     ['shared helper', 'return count;', 'return count + stride(1);'],
+    ['shared across functions', 'export function samples', 'function other() { return stride(2); } export function samples'],
     ['exported helper', 'function stride', 'export function stride'],
     ['shadowed helper', 'samples(n: number)', 'samples(n: number, stride: (n: number) => number)'],
     ['shadowed step', loop, `{ const step = 1; ${loop} }`],

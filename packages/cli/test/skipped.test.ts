@@ -57,6 +57,7 @@ test('--skip-hangs stops a computed zero step without a timeout retry', { timeou
   try {
     mkdirSync(join(root, 'src'));
     writeFileSync(join(root, 'src/a.ts'), `function stride(n: number): number { return Math.max(1, Math.floor(n / 10)); }
+export function options(step: number) { return { step }; }
 export function samples(n: number) {
   const step = stride(n);
   let count = 0;
