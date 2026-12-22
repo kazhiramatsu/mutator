@@ -370,6 +370,31 @@ describe('process hygiene', () => {
       await session.close();
     }
   });
+
+  test('synchronous tests report while they run: they do not look stuck', { timeout: 60_000 }, async () => {
+    const syncRoot = fileURLToPath(new URL('./fixtures/sync', import.meta.url));
+    const session = await createSession({ root: syncRoot, include: (file) => file.includes('/sync/src/') });
+    try {
+      expect((await session.dryRun()).failed).toEqual([]);
+      const survivor = session.mutants().find((m) => m.original === 'n / 2' && m.replacement === 'n * 2')!;
+      const steps = Array.from({ length: 10 }, (_, i) => `test/half.test.ts#step ${i + 1}`);
+      // 5 s of tests, 500 ms each.
+      const result = await session.runMutant(survivor.key, steps, { timeoutMs: 40_000, stallMs: 4000 });
+      expect(result.status).toBe('Survived');
+
+      // Sideband heartbeats do not yield to the event loop, so a leftover timer does not fire between synchronous tests.
+      const timerSteps = Array.from({ length: 8 }, (_, i) => `test/leftover-timer.test.ts#step ${i + 1}`);
+      const timerResult = await session.runMutant(survivor.key, timerSteps, { timeoutMs: 40_000, stallMs: 2500 });
+      expect(timerResult.status).toBe('Survived');
+
+      // Fake timers installed by tests do not break the sideband heartbeat clock.
+      const fakeSteps = Array.from({ length: 8 }, (_, i) => `test/fake-timers.test.ts#step ${i + 1}`);
+      const fakeResult = await session.runMutant(survivor.key, fakeSteps, { timeoutMs: 40_000, stallMs: 2500 });
+      expect(fakeResult.status).toBe('Survived');
+    } finally {
+      await session.close();
+    }
+  });
 });
 
 describe('excludesTestFile', () => {

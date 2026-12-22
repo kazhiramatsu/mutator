@@ -288,7 +288,7 @@ describe('--since runs the diff only', { timeout: 60_000 }, () => {
     }
   });
 
-  test.each(['0.0.19', '0.0.20'])('upgrading from %s rechecks removed detectors without reusing old verdicts', async (toolVersion) => {
+  test.each(['0.0.19', '0.0.20', '0.0.21'])('upgrading from %s rechecks removed detectors without reusing old verdicts', async (toolVersion) => {
     const { root, first } = await setup('since-upgrade');
     try {
       const path = join(root, '.mutator/snapshot.json');

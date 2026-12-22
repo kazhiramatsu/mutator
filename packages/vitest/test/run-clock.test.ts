@@ -68,3 +68,31 @@ test('a stopped clock never expires', async () => {
   clock.stop();
   expect(await after(120_000)).toBe(false);
 });
+
+test('sideband progress keeps the stall timer alive and expires at the exact remainder after beats stop', async () => {
+  let lastBeat = Date.now();
+  const { clock, after } = start({
+    timeoutMs: 5000,
+    stallMs: 400,
+    lastProgressAgeMs: () => Date.now() - lastBeat,
+  });
+  clock.loaded('a');
+  // Beats advance up to t = 300, then stop at t = 300.
+  await after(300);
+  lastBeat = Date.now();
+  // Stall timer fires at t = 400; age is 100 ms, so 300 ms remain (expires at t = 700).
+  expect(await after(100)).toBe(false);
+  expect(await after(299)).toBe(false);
+  expect(await after(1)).toBe(true);
+});
+
+test('missing or stale sideband progress expires at stallMs', async () => {
+  const { clock, after } = start({
+    timeoutMs: 5000,
+    stallMs: 400,
+    lastProgressAgeMs: () => undefined,
+  });
+  clock.loaded('a');
+  expect(await after(399)).toBe(false);
+  expect(await after(1)).toBe(true);
+});
