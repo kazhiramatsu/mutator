@@ -89,6 +89,8 @@ ScopeHash = hash(normalized AST of the enclosing function; excluding comments, w
 
 ### 4. Test selection and execution order
 
+For scheduling ordinary tests outside a mutation run, see [Mutation evidence for polyproctor](polyproctor.md). The rules below apply inside a mutation run.
+
 - Narrow by per-test coverage (primary), with a module graph equivalent to `vitest related` (auxiliary)
 - Order: previous killer → killers of sibling mutants → tests that hit directly → shortest runtime first. bail 1
 - Mutants run in order of shortest estimated time

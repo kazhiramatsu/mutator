@@ -1,0 +1,53 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "mutator select-tests --format json (v1)",
+  "type": "object",
+  "required": ["schemaVersion", "basis", "since", "files", "killers", "covering", "changedTests", "detections"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "basis": { "enum": ["snapshot", "static"] },
+    "since": { "type": "string", "minLength": 1 },
+    "files": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/definitions/path" } },
+    "killers": {
+      "type": "array",
+      "items": { "type": "object", "allOf": [{ "$ref": "#/definitions/pick" }], "required": ["test", "kills", "covers"] }
+    },
+    "covering": { "type": "array", "items": { "$ref": "#/definitions/pick" } },
+    "changedTests": { "type": "array", "items": { "$ref": "#/definitions/pick" } },
+    "detections": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["source", "scopeId", "file", "kills", "fullMatrixKills"],
+        "properties": {
+          "source": { "$ref": "#/definitions/path" },
+          "scopeId": { "type": "string" },
+          "file": { "$ref": "#/definitions/path" },
+          "kills": { "type": "integer", "minimum": 1 },
+          "fullMatrixKills": { "type": "integer", "minimum": 0 }
+        }
+      }
+    }
+  },
+  "if": { "properties": { "basis": { "const": "static" } } },
+  "then": {
+    "properties": {
+      "killers": { "type": "array", "maxItems": 0 },
+      "detections": { "type": "array", "maxItems": 0 }
+    }
+  },
+  "definitions": {
+    "path": { "description": "Path relative to the mutator project root.", "type": "string", "minLength": 1 },
+    "pick": {
+      "type": "object",
+      "required": ["file", "reason"],
+      "properties": {
+        "test": { "type": "string" },
+        "file": { "$ref": "#/definitions/path" },
+        "kills": { "type": "integer", "minimum": 1 },
+        "covers": { "type": "integer", "minimum": 0 },
+        "reason": { "type": "string" }
+      }
+    }
+  }
+}

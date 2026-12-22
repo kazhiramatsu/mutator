@@ -1,9 +1,10 @@
-// select-tests: the tests a change can break, ranked from a warm snapshot without running anything.
-import { readFileSync, statSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+// Rank tests for a diff from the last run, or from static imports before the first run.
+import { readFileSync, realpathSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { type MutantResult, testFileOf, relativePath as relative } from '@mizchi/mutator-core';
 import { extractScopes, selectAffectedTests } from '@mizchi/test-impact';
 import { loadersOf } from './consumers.ts';
+import { hasFullMatrix } from './kill-matrix.ts';
 import { loadWarmSnapshot } from './reuse.ts';
 import type { RunOptions } from './run.ts';
 import { TEST_FILE, changesSince } from './since.ts';
@@ -14,6 +15,8 @@ export interface SelectionInput {
   results: readonly MutantResult[];
   /** Tests collected by the run that wrote the snapshot. */
   tests: readonly { id: string }[];
+  /** Prefer recorded paths to parsing a runner-specific id, e.g. when the path contains '#'. */
+  index?: Readonly<Record<string, { module: string }>>;
   /** Changed scopes: absolute file -> scope ids (matched by id: changed code has a new hash). */
   scopes: ReadonlyMap<string, ReadonlySet<string>>;
   /** Files of the diff, relative to root. */
@@ -31,20 +34,43 @@ export interface SelectionInput {
 export interface Picked {
   test?: string;
   file: string;
-  /** Mutants in the changed scopes this test killed (first killer only: runs stop early). */
+  /** Observed kills in changed scopes. Early exit can hide other killers. */
   kills?: number;
   /** Mutants in the changed scopes this test executed. */
   covers?: number;
   reason: string;
 }
 
+/** Positive evidence for ordering files. A missing row says nothing about a test's ability to fail. */
+export interface TestFileDetection {
+  /** Mutated source and detecting test file, both relative to the mutator project root. */
+  source: string;
+  file: string;
+  scopeId: string;
+  /** Each mutant counts once per file even if several tests in it failed. */
+  kills: number;
+  /** Subset of kills for which the complete set of detecting tests was recorded. */
+  fullMatrixKills: number;
+}
+
 export interface Selection {
   /** 1. Killers of mutants in the changed scopes, most kills first. */
-  killers: Picked[];
+  killers: (Picked & { test: string; kills: number; covers: number })[];
   /** 2. Other tests covering the changed scopes; test files importing changed code the snapshot has no data for. */
   covering: Picked[];
   /** 3. Changed test files and importers of changed helpers, removed files or lost bindings. */
   changedTests: Picked[];
+  /** One row per changed source scope and detecting file. */
+  detections: TestFileDetection[];
+}
+
+/** Wire format of `mutator select-tests --format json`. */
+export interface SelectionReport extends Selection {
+  schemaVersion: 1;
+  /** Requested Git diff base. The snapshot may have been recorded at a different revision. */
+  since: string;
+  basis: 'snapshot' | 'static';
+  files: string[];
 }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -52,35 +78,56 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 export function selectTests(input: SelectionInput): Selection {
   const { root, scopes } = input;
   const present = new Set(input.tests.map((t) => t.id));
+  const fileOf = (id: string) => input.index?.[id]?.module ?? testFileOf(id);
+  const detections = new Map<string, TestFileDetection>();
   const kills = new Map<string, number>();
   const covers = new Map<string, number>();
   const where = new Map<string, Set<string>>();
   const seen = new Set<string>();
   const bump = (counts: Map<string, number>, test: string, at: string) => {
-    if (!present.has(test)) return;
     counts.set(test, (counts.get(test) ?? 0) + 1);
     where.set(test, (where.get(test) ?? new Set()).add(at));
   };
   for (const r of input.results) {
     if (!scopes.get(r.file)?.has(r.scopeId)) continue;
-    const at = `${relative(root, r.file)}#${r.scopeId}`;
+    const source = relative(root, r.file);
+    const at = `${source}#${r.scopeId}`;
     seen.add(`${r.file}#${r.scopeId}`);
-    for (const t of new Set(r.killedBy)) bump(kills, t, at);
-    for (const t of new Set(r.coveredBy)) bump(covers, t, at);
+    if (r.status === 'Killed') {
+      const files = new Set<string>();
+      for (const test of new Set(r.killedBy)) {
+        if (present.has(test)) {
+          bump(kills, test, at);
+          files.add(fileOf(test));
+        } else if (Object.hasOwn(input.testFiles, test)) {
+          // Whole-file runs can only attribute some failures to the module (Vitest 4.0).
+          files.add(test);
+        }
+      }
+      const full = hasFullMatrix(r) && r.killedBy.every(id => present.has(id));
+      for (const file of files) {
+        const key = JSON.stringify([source, r.scopeId, file]);
+        const row = detections.get(key) ?? { source, scopeId: r.scopeId, file, kills: 0, fullMatrixKills: 0 };
+        row.kills++;
+        if (full) row.fullMatrixKills++;
+        detections.set(key, row);
+      }
+    }
+    for (const t of new Set(r.coveredBy)) if (present.has(t)) bump(covers, t, at);
   }
   const rank = (counts: Map<string, number>) => [...counts.keys()].sort((a, b) => counts.get(b)! - counts.get(a)! || (covers.get(b) ?? 0) - (covers.get(a) ?? 0) || (a < b ? -1 : a > b ? 1 : 0));
   const scopesOf = (test: string) => [...where.get(test)!].sort().join(', ');
 
   const killers = rank(kills).map((test) => ({
     test,
-    file: testFileOf(test),
+    file: fileOf(test),
     kills: kills.get(test)!,
     covers: covers.get(test) ?? 0,
     reason: `killed ${plural(kills.get(test)!, 'mutant')} in ${scopesOf(test)}`,
   }));
   const covering: Picked[] = rank(new Map([...covers].filter(([t]) => !kills.has(t)))).map((test) => ({
     test,
-    file: testFileOf(test),
+    file: fileOf(test),
     covers: covers.get(test)!,
     reason: `covers ${plural(covers.get(test)!, 'mutant')} in ${scopesOf(test)}`,
   }));
@@ -92,10 +139,10 @@ export function selectTests(input: SelectionInput): Selection {
       const at = `${rel}#${id}`;
       const observed = input.sourceCoverage?.[at]?.filter((t) => present.has(t));
       for (const test of observed ?? []) {
-        if (!kills.has(test) && !covers.has(test)) covering.push({ test, file: testFileOf(test), reason: `executed ${at}` });
+        if (!kills.has(test) && !covers.has(test)) covering.push({ test, file: fileOf(test), reason: `executed ${at}` });
       }
       for (const test of input.sourceCoverageIncomplete ?? []) {
-        const module = testFileOf(test);
+        const module = fileOf(test);
         if (present.has(test) && input.deps[module]?.includes(rel) && !kills.has(test) && !covers.has(test) && !observed?.includes(test)) covering.push({ file: module, reason: `incomplete source coverage for ${at}` });
       }
       if (seen.has(`${file}#${id}`)) continue;
@@ -117,24 +164,32 @@ export function selectTests(input: SelectionInput): Selection {
       if (!direct.has(loader)) changedTests.push({ file: loader, reason: `imports ${f}` });
     }
   }
-  return { killers, covering, changedTests };
+  return { killers, covering, changedTests, detections: [...detections.keys()].sort().map(key => detections.get(key)!) };
 }
 
 /** Unique test files in rank order (for `vitest run $(mutator select-tests ...)`). */
 export function selectionFiles(selection: Selection): string[] {
-  return [...new Set([...selection.killers, ...selection.covering, ...selection.changedTests].map((p) => p.file))];
+  const files = new Set<string>();
+  for (const rows of [selection.killers, selection.detections, selection.covering, selection.changedTests]) {
+    for (const row of rows) files.add(row.file);
+  }
+  return [...files];
 }
 
 /**
- * The selection for the diff against `since`, from the warm snapshot. Scopes are taken whole
- * (as with `--scope scope`): an edit on a line without mutants still selects its function.
+ * Select for the diff against `since` without running tests. Pass the same settings as runMutation.
+ * A missing snapshot falls back to static imports. An incompatible one throws SnapshotError.
+ * Scopes are taken whole, so an edit on a line without mutants still selects its function.
  */
-export async function selectTestsSince(options: RunOptions & { since: string }): Promise<Selection> {
-  const root = resolve(options.root);
-  const warm = await loadWarmSnapshot(options);
+export async function selectTestsSince(options: RunOptions & { since: string }): Promise<SelectionReport> {
+  const root = realpathSync.native(options.root);
+  const warm = await loadWarmSnapshot({ ...options, root });
+  const report = (selection: Selection): SelectionReport => ({
+    schemaVersion: 1, since: options.since, basis: warm ? 'snapshot' : 'static', files: selectionFiles(selection), ...selection,
+  });
   if (!warm) {
     const { matches } = await selectAffectedTests({ root, since: options.since });
-    return { killers: [], covering: matches.filter(m => m.reason !== 'changed'), changedTests: matches.filter(m => m.reason === 'changed') };
+    return report({ killers: [], covering: matches.filter(m => m.reason !== 'changed'), changedTests: matches.filter(m => m.reason === 'changed'), detections: [] });
   }
   const { snapshot, files } = warm;
   const { lines, removed } = changesSince(root, options.since);
@@ -170,6 +225,7 @@ export async function selectTestsSince(options: RunOptions & { since: string }):
     root,
     results: snapshot.results,
     tests: snapshot.tests,
+    index: snapshot.index,
     scopes,
     changed,
     sources: scopedSources,
@@ -178,6 +234,12 @@ export async function selectTestsSince(options: RunOptions & { since: string }):
     ...(snapshot.sourceCoverage ? { sourceCoverage: snapshot.sourceCoverage, sourceCoverageIncomplete: snapshot.sourceCoverageIncomplete ?? [] } : {}),
   });
   // Test files deleted since the snapshot cannot run.
-  const exists = (p: Picked) => statSync(join(root, p.file), { throwIfNoEntry: false })?.isFile();
-  return { killers: selection.killers.filter(exists), covering: selection.covering.filter(exists), changedTests: selection.changedTests.filter(exists) };
+  const existing = new Set(selectionFiles(selection).filter(file => statSync(join(root, file), { throwIfNoEntry: false })?.isFile()));
+  const exists = (p: { file: string }) => existing.has(p.file);
+  return report({
+    killers: selection.killers.filter(exists),
+    covering: selection.covering.filter(exists),
+    changedTests: selection.changedTests.filter(exists),
+    detections: selection.detections.filter(exists),
+  });
 }

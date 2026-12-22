@@ -161,8 +161,29 @@ try {
     test('prepare', () => { state = increment(1); });
     test('read', () => { expect(state).toBe(2); });
   `);
+  writeFileSync(join(vitest4, '.gitignore'), 'node_modules/\n.mutator/\n');
+  fixtureGit(vitest4, 'init', '-q');
+  fixtureGit(vitest4, 'add', '.');
+  fixtureGit(vitest4, 'commit', '-qm', 'base');
   cli(vitest4, ['-j', '1', '--no-typecheck', '--kill-matrix']);
   assertKills(vitest4, ['[unit] add', '[integration] add', '[unit] limit', '[integration] limit', 'test/state.test.ts']);
+  writeFileSync(join(vitest4, 'src/state.ts'), 'export function increment(n: number) { return n - 1 }');
+  const selected = JSON.parse(cli(vitest4, ['select-tests', '--no-typecheck', '--since', 'HEAD', '--format', 'json']));
+  assert.equal(selected.schemaVersion, 1);
+  assert.deepEqual(selected.killers, []);
+  assert.equal(selected.detections.length, 1);
+  assert.equal(selected.detections[0].file, 'test/state.test.ts');
+  assert.equal(selected.detections[0].kills, 2);
+  assert.equal(selected.detections[0].fullMatrixKills, 0);
+  const api = run(process.execPath, ['--input-type=module', '-e', `
+    import assert from 'node:assert/strict';
+    import { selectTestsSince } from '@mizchi/mutator';
+    import schema from '@mizchi/mutator/schema/selection.schema.json' with { type: 'json' };
+    const selection = await selectTestsSince({ root: '.', since: 'HEAD', typecheck: false });
+    assert.equal(schema.properties.schemaVersion.const, selection.schemaVersion);
+    console.log(JSON.stringify(selection));
+  `], vitest4, {}, true);
+  assert.deepEqual(JSON.parse(api), selected);
 
   // Use the CLI installed with Vitest 5 so a setup file resolving the adapter's
   // peer instead of the project's Vitest 4 will fail.

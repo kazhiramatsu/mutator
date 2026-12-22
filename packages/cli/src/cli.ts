@@ -16,7 +16,7 @@ import { terminalProgress } from './progress.ts';
 import { formatAnnotations, formatSummary, oneLine } from './report.ts';
 import { SnapshotError } from './reuse.ts';
 import { BaselineError, listMutants, runMutation } from './run.ts';
-import { selectTestsSince, selectionFiles } from './select-tests.ts';
+import { selectTestsSince } from './select-tests.ts';
 import { reapOrphans, recordProcesses } from './orphans.ts';
 import { stopDescendantsOnTermination } from './terminate.ts';
 import { formatSimplify, simplifyCandidates } from './simplify.ts';
@@ -250,11 +250,10 @@ async function selectTestsCommand(argv: string[]): Promise<void> {
     console.log(USAGE);
     return;
   }
-  const { root: requestedRoot, run } = await resolveValues(values, process.cwd());
-  const root = realpathSync.native(requestedRoot);
+  const { root, run } = await resolveValues(values, process.cwd());
   const selection = await selectTestsSince({ root, ...run, since: values.since! });
-  const files = selectionFiles(selection);
-  if (format === 'json') console.log(JSON.stringify({ files, ...selection }, null, 2));
+  const { files } = selection;
+  if (format === 'json') console.log(JSON.stringify(selection, null, 2));
   else if (files.length > 0) console.log(files.join('\n'));
   const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
   console.error(`select-tests: ${count(selection.killers.length, 'killer')}, ${count(selection.covering.length, 'other covering test')}, ${count(selection.changedTests.length, 'changed test file')} -> ${count(files.length, 'test file')}`);

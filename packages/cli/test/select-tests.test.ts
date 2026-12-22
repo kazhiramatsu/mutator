@@ -2,7 +2,9 @@ import { spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { MutantResult } from '@mizchi/mutator-core';
+import { Ajv } from 'ajv';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import * as mutator from '../src/index.ts';
 import { runMutation } from '../src/run.ts';
 import { type Picked, type SelectionInput, selectTests, selectTestsSince, selectionFiles } from '../src/select-tests.ts';
 import { fixtureGit } from './fixture-git.ts';
@@ -44,6 +46,41 @@ const base = (over: Partial<SelectionInput> = {}): SelectionInput => ({
 });
 
 describe('selectTests', () => {
+  test('a whole-file kill is a file detection, never an individual killer or a complete matrix', () => {
+    const file = 'test/a.test.ts';
+    const selection = selectTests(base({ results: [
+      { ...result('src/a.ts', 'double', 'Killed', [file], [A1]), matrix: true },
+      result('src/a.ts', 'double', 'RuntimeError', ['test/b.test.ts'], [B1]),
+      result('src/a.ts', 'double', 'Killed', ['test/gone.test.ts'], []),
+    ] }));
+    expect(selection.detections).toEqual([{ source: 'src/a.ts', scopeId: 'double', file, kills: 1, fullMatrixKills: 0 }]);
+    expect(selection.killers).toEqual([]);
+    expect(selectionFiles(selection)).toEqual([file, 'test/b.test.ts']);
+  });
+
+  test('counts a mutation once per detecting file and scope, even across tests or projects', () => {
+    const file = 'test/a#b.test.ts';
+    const index = { [A1]: { module: file }, [A2]: { module: file } };
+    const selection = selectTests(base({
+      index, testFiles: { [file]: 'h', 'test/b.test.ts': 'h' },
+      scopes: new Map([['/p/src/a.ts', new Set(['double', 'other'])]]),
+      results: [
+        { ...result('src/a.ts', 'double', 'Killed', [A1, A2, B1, A1], [A1, A2, B1]), matrix: true },
+        result('src/a.ts', 'double', 'Killed', [A2], [A1, A2]),
+        result('src/a.ts', 'other', 'Killed', [A1, file], [A1]),
+        result('src/a.ts', 'other', 'RuntimeError', [file], [A1]),
+        result('src/a.ts', 'other', 'Killed', ['removed#test'], [A1]),
+        result('src/b.ts', 'other', 'Killed', [B1], [B1]),
+      ],
+    }));
+    expect(selection.detections).toEqual([
+      { source: 'src/a.ts', scopeId: 'double', file, kills: 2, fullMatrixKills: 1 },
+      { source: 'src/a.ts', scopeId: 'double', file: 'test/b.test.ts', kills: 1, fullMatrixKills: 1 },
+      { source: 'src/a.ts', scopeId: 'other', file, kills: 1, fullMatrixKills: 0 },
+    ]);
+    expect(selectionFiles(selection)).toEqual([file, 'test/b.test.ts']);
+  });
+
   test('source coverage selects scopes without mutants and retains incomplete observations as conservative candidates', () => {
     const selection = selectTests(base({
       scopes: new Map([[`${root}/src/a.ts`, new Set(['identity'])]]),
@@ -117,6 +154,11 @@ describe('selectTests', () => {
 });
 
 describe('mutator select-tests', { timeout: 60_000 }, () => {
+  const validate = (data: unknown) => {
+    const schema = JSON.parse(readFileSync(join(import.meta.dirname, '../schema/selection.schema.json'), 'utf8'));
+    const check = new Ajv().compile(schema);
+    expect(check(data), JSON.stringify(check.errors)).toBe(true);
+  };
   const cli = join(import.meta.dirname, '../src/cli.ts');
   const fixture = join(import.meta.dirname, 'fixtures/multi');
   // Inside the workspace so the fixture resolves `vitest` from the root node_modules.
@@ -142,6 +184,9 @@ describe('mutator select-tests', { timeout: 60_000 }, () => {
     const { status, stdout, stderr } = run('select-tests', '--since', 'HEAD');
     expect(status, stderr).toBe(0);
     expect(stdout).toBe('test/a.test.ts\n');
+    const report = JSON.parse(run('select-tests', '--since', 'HEAD', '--format', 'json').stdout);
+    expect(report).toMatchObject({ schemaVersion: 1, since: 'HEAD', basis: 'static', detections: [], killers: [], files: ['test/a.test.ts'] });
+    validate(report);
   });
 
   test('after a run, an edited function selects the tests that killed its mutants, without running anything', async () => {
@@ -156,6 +201,12 @@ describe('mutator select-tests', { timeout: 60_000 }, () => {
     const json = run('select-tests', '--since', 'HEAD', '--format', 'json');
     expect(json.status, json.stderr).toBe(0);
     const selection = JSON.parse(json.stdout);
+    expect(selection).toMatchObject({ schemaVersion: 1, since: 'HEAD', basis: 'snapshot' });
+    expect(selection.detections).toEqual([
+      { source: 'src/a.ts', scopeId: 'double', file: 'test/a.test.ts', kills: selection.killers[0].kills, fullMatrixKills: 0 },
+    ]);
+    validate(selection);
+    expect(await mutator.selectTestsSince({ root: dir, since: 'HEAD' })).toEqual(selection);
     expect(selection.files).toEqual(['test/a.test.ts']);
     // `double` runs first and stops each run: `combo` only covers (killedBy keeps the first killer).
     expect(selection.killers.map((p: Picked) => p.test)).toEqual(['test/a.test.ts#double']);
@@ -168,6 +219,34 @@ describe('mutator select-tests', { timeout: 60_000 }, () => {
     // A changed test file comes last.
     edit('test/b.test.ts', "expect(greet('a'))", "expect(greet('b')).toBe('hello b');\n  expect(greet('a'))");
     expect(run('select-tests', '--since', 'HEAD').stdout).toBe('test/a.test.ts\ntest/b.test.ts\n');
+    rmSync(join(dir, 'test/a.test.ts'));
+    expect(await mutator.selectTestsSince({ root: dir, since: 'HEAD' })).toMatchObject({
+      files: ['test/b.test.ts'], killers: [], detections: [],
+    });
+  });
+
+  test('a full matrix counts a removed function once per mutant even when two projects detect it', async () => {
+    cpSync(join(import.meta.dirname, '../../vitest/test/fixtures/multi-project'), dir, { recursive: true });
+    git('add', '.');
+    git('commit', '-qm', 'add two projects');
+    const baseline = await runMutation({ root: dir, killMatrix: true, typecheck: false, concurrency: 1 });
+    const mutants = baseline.entries.filter(e => e.mutant.scope.id === 'add');
+    expect(mutants.length).toBeGreaterThan(1);
+    for (const entry of mutants) {
+      expect(entry.status).toBe('Killed');
+      expect(entry.killedBy).toHaveLength(2);
+    }
+    writeFileSync(join(dir, 'src/math.ts'), 'export const LIMIT = 3 * 2;\n');
+    const json = run('select-tests', '--no-typecheck', '--since', 'HEAD', '--format', 'json');
+    expect(json.status, json.stderr).toBe(0);
+    const report = await mutator.selectTestsSince({ root: dir, since: 'HEAD', typecheck: false });
+    expect(JSON.parse(json.stdout)).toEqual(report);
+    validate(report);
+    expect(report.killers.map(k => k.test).sort()).toEqual(['test/math.test.ts#[integration] add', 'test/math.test.ts#[unit] add']);
+    expect(report.killers.map(k => k.kills)).toEqual([mutants.length, mutants.length]);
+    expect(report.detections).toEqual([
+      { source: 'src/math.ts', scopeId: 'add', file: 'test/math.test.ts', kills: mutants.length, fullMatrixKills: mutants.length },
+    ]);
   });
 
   test('a snapshot from another environment exits 1', async () => {
@@ -177,6 +256,7 @@ describe('mutator select-tests', { timeout: 60_000 }, () => {
     expect(status).toBe(1);
     expect(stderr).toContain('is from another environment');
     expect(stderr).toContain('run `mutator` once first');
+    await expect(mutator.selectTestsSince({ root: dir, since: 'HEAD' })).rejects.toBeInstanceOf(mutator.SnapshotError);
   });
 
   test.each([
