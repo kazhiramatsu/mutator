@@ -74,7 +74,8 @@ runs:
           echo "since=$SINCE"
           echo "command=$COMMAND"
           echo "path=$DIR/.mutator"
-          echo "key=$prefix-$GITHUB_REF-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT"
+          # With the run id: a saved entry is never overwritten, so a second run of a commit needs its own.
+          echo "key=$prefix-$GITHUB_REF-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           echo "restore-ref=$prefix-$GITHUB_REF-"
           echo "restore-base=$prefix-refs/heads/$BRANCH-"
         } >> "$GITHUB_OUTPUT"
