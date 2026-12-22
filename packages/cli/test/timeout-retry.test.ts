@@ -87,6 +87,14 @@ describe('runWithTimeoutRetry', () => {
     expect(retried).toBe(false);
     expect(calls).toHaveLength(1);
   });
+
+  test('a run stopped at the end of its extension already had the longer budget and is not retried', async () => {
+    const { calls, run } = recording([result('Timeout', { timeoutCause: 'extensionTime' })]);
+    const { outcome, retried } = await runWithTimeoutRetry(run, { timeoutMs: 1000, extension: { idleMs: 100, maxMs: 1000 * RETRY_FACTOR } });
+    expect(outcome.status).toBe('Timeout');
+    expect(retried).toBe(false);
+    expect(calls).toHaveLength(1);
+  });
 });
 
 const fixture = fileURLToPath(new URL('./fixtures/slow-once', import.meta.url));
