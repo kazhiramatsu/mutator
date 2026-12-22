@@ -1,6 +1,20 @@
 # Changelog
 
 
+## 0.5.11 - 2026-12-22
+
+### Added
+
+- **core:** Add opt-in mutations for nullish defaults (#115)
+
+### Fixed
+
+- **typecheck:** Keep mutant overlays isolated across files ([#120](https://github.com/mizchi/mutator/pull/120)) by @BalderSKY
+- **cli:** Invalidate type verdicts cached before overlay isolation (#109)
+- **core:** Skip nonpositive step helpers in simple forward loops (#114)
+- **core:** Stop stalled computed steps at the hit limit without retrying (#114)
+- **core:** Respect loop body calls and resolve step references by scope (#114)
+
 ## 0.5.10 - 2026-12-20
 
 ### Fixed
