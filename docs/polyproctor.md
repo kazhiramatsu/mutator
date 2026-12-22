@@ -115,11 +115,13 @@ pnpm exec mutator select-tests --since HEAD --format json > .proctor/mutator.jso
     js=.proctor/mutator.json --config proctor.config.json --cores 4
 ```
 
-The [replay script](../bench/polyproctor-replay.ts) compares `plan --affected --json` with and without hints. It checks file identities, individual test filters, risk and whether the edit touches each unit. It compares the scheduled starts with one worker and with the optimized planner. Concurrent units share a rank. A tie can change the order inside a batch while leaving those ranks unchanged.
+The [replay script](../bench/polyproctor-replay.ts) reads the report once and gives every hinted plan and run the same temporary copy. Replacing the original file during a trial cannot change its input. It compares `plan --affected --json` with and without hints, checking file identities, individual test filters, risk and whether the edit touches each unit. It compares the scheduled starts with one worker and with the optimized planner. Concurrent units share a rank. A tie can change the order inside a batch while leaving those ranks unchanged.
 
 Add `--run` to execute a full control and both optimized filtered plans. These runs use `--no-learn --no-record` and still append tagged KPI records. Use `--hint-first` on alternate edits. Supply the measured cost of generating the report with `--selection-ms N` (default 0 for a report already on hand). A failed run uses the time to the first confirmed failure. A passing run uses the time to the end.
 
 To reuse a full control from the same edited tree, run it with a unique `PPR_KPI_TAG` and pass that value as `--reference-tag TAG`. Use `--baseline-tag TAG` for the run before the edit to identify pre-existing failures. Keep both in the same ppr state directory. The default config for replaying polyproctor itself is `proctor.self.json`.
+
+Replay rejects a trial when a suite ran whole units and reported no tests, even if another suite reported failures. Tagged controls must include an empty `silentSuites` array. Regenerate older controls with the current ppr. For live runs with older ppr, replay checks the CLI diagnostic.
 
 ### Measurement record
 
@@ -135,7 +137,7 @@ Each invocation writes one JSON line. The script sets `PPR_KPI_TAG` to `mutator:
 | `matchedUnits` | Distinct selected suite and file pairs that have a detection. |
 | `mixedTies` | Number of groups in the chosen batches with equal primary sort keys and both detecting and other files. Use the same worker count and comparison as the planner. |
 | `planChanged` | Compare the final sequence of scheduled start groups against the plain arm. Order within a simultaneous start group is immaterial. |
-| `totalMs` | `startupMs + verdictMs` on failure or `startupMs + wallMs` on success, plus `selectionMs` for the hinted arm. |
+| `totalMs` | `startupMs + verdictMs` on failure or `startupMs + wallMs` on success, plus `selectionMs` for the hinted arm. With no selected units, the plain arm costs zero and the hinted arm costs `selectionMs`. |
 
 The script reports `missed` and `extra` test identities separately. A matching exit code alone can hide a missed failure.
 

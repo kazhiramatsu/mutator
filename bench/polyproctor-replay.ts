@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
@@ -15,7 +16,7 @@ type Plan = {
 };
 type Kpi = {
   tag?: string; affected: boolean; tests: number; units: number; failed: string[]; firstFailRank?: number;
-  scoped?: boolean; bailed: boolean; budget?: object; carried?: number;
+  scoped?: boolean; bailed: boolean; budget?: object; carried?: number; silentSuites?: string[];
   startupMs: number; verdictMs?: number; wallMs: number; mutation?: Plan['mutation'];
 };
 
@@ -37,8 +38,9 @@ const executable = resolve(cli);
 const selectionMs = Number(values['selection-ms']);
 assert(Number.isFinite(selectionMs) && selectionMs >= 0);
 const config = values.config;
-const file = input.slice(input.indexOf('=') + 1);
-const report = JSON.parse(readFileSync(file, 'utf8'));
+const split = input.indexOf('=');
+const selection = readFileSync(input.slice(split + 1), 'utf8');
+const report = JSON.parse(selection);
 const project = JSON.parse(readFileSync(config, 'utf8')) as { root?: string };
 const root = resolve(dirname(config), project.root ?? '.');
 const state = join(root, '.proctor', basename(config) === 'proctor.config.json' ? '' : basename(config, '.json'));
@@ -50,7 +52,7 @@ function invoke(command: 'run' | 'plan', args: string[], tag: string) {
   });
   if (result.error) throw result.error;
   assert(result.status === 0 || (command === 'run' && result.status === 1), result.stderr || result.stdout);
-  return result.stdout;
+  return result;
 }
 
 function selected(plan: Plan) {
@@ -66,23 +68,31 @@ function starts(plan: Plan) {
   return [...groups.values()].map(group => group.map(r => JSON.stringify(r.unit)).sort());
 }
 
-function recorded(tag: string): Kpi {
+function recorded(tag: string, live?: ReturnType<typeof invoke>): Kpi {
   const rows = readFileSync(join(state, 'kpi.jsonl'), 'utf8').trim().split('\n')
     .map(line => JSON.parse(line) as Kpi).filter(k => k.tag === tag);
   assert.equal(rows.length, 1, `expected exactly one KPI record for ${tag}`);
-  return rows[0]!;
+  const kpi = rows[0]!;
+  if (kpi.silentSuites !== undefined) {
+    assert(!kpi.silentSuites.length, `no tests: ${kpi.silentSuites.join(', ')} in ${tag}`);
+  } else {
+    // Older ppr only printed this diagnostic. A cached KPI alone cannot rule it out.
+    assert(live, `missing silentSuites in ${tag}: record a new control with the current ppr`);
+    const warning = (live.stdout + '\n' + live.stderr).match(/^no tests: suite .* reported no test.*$/m);
+    if (warning) throw new Error(warning[0]);
+  }
+  assert(live?.status !== 1 || kpi.failed.length, `exit 1 without a test failure in ${tag}`);
+  return kpi;
 }
 
 function run(name: string, args: string[]): Kpi {
   const tag = `mutator:${trial}:${name}`;
-  invoke('run', [...args, '--no-record', '--no-learn'], tag);
-  return recorded(tag);
+  return recorded(tag, invoke('run', [...args, '--no-record', '--no-learn'], tag));
 }
 
-const hints = ['--mutator-selection', input];
 const parallel = ['--cores', values.cores, '--strategy', 'optimized'];
-function compare(args: string[]) {
-  const plan = (extra: string[]) => JSON.parse(invoke('plan', [...args, '--affected', '--json', ...extra], trial)) as Plan | null;
+function compare(args: string[], hints: string[]) {
+  const plan = (extra: string[]) => JSON.parse(invoke('plan', [...args, '--affected', '--json', ...extra], trial).stdout) as Plan | null;
   const plain = plan([]);
   const hinted = plan(hints);
   if (!plain || !hinted) {
@@ -94,13 +104,12 @@ function compare(args: string[]) {
   return { units: selected(plain).length, ...hinted.mutation, planChanged: JSON.stringify(starts(plain)) !== JSON.stringify(starts(hinted)) };
 }
 
-const sequential = compare(['--cores', '1', '--strategy', 'sequential']);
-const optimized = compare(parallel);
-const summary = { trial, reference: values['reference-tag'], basis: report.basis ?? 'legacy', selectionMs, sequential, optimized };
-if (!values.run) {
-  console.log(JSON.stringify(summary));
-} else {
-  const fullPlan = JSON.parse(invoke('plan', [...parallel, '--json'], trial)) as Plan;
+function replay(hints: string[]) {
+  const sequential = compare(['--cores', '1', '--strategy', 'sequential'], hints);
+  const optimized = compare(parallel, hints);
+  const summary = { trial, reference: values['reference-tag'], basis: report.basis ?? 'legacy', selectionMs, sequential, optimized };
+  if (!values.run) return summary;
+  const fullPlan = JSON.parse(invoke('plan', [...parallel, '--json'], trial).stdout) as Plan;
   const full = values['reference-tag'] ? recorded(values['reference-tag']) : run('full', parallel);
   const baseline = values['baseline-tag'] ? recorded(values['baseline-tag']) : undefined;
   for (const k of [full, baseline]) {
@@ -110,7 +119,7 @@ if (!values.run) {
   const preexisting = baseline && full.failed.filter(t => baseline.failed.includes(t));
   const measure = (hint: boolean) => {
     const cost = hint ? selectionMs : 0;
-    if (!optimized.units) return { tests: 0, missed: full.failed };
+    if (!optimized.units) return { tests: 0, totalMs: cost, missed: full.failed, extra: [] };
     const k = run(hint ? 'hint' : 'plain', [...parallel, '--affected', ...(hint ? hints : [])]);
     assert.equal(k.units, optimized.units);
     assert.equal(k.affected, true);
@@ -124,5 +133,15 @@ if (!values.run) {
     };
   };
   const arms = values['hint-first'] ? { hint: measure(true), plain: measure(false) } : { plain: measure(false), hint: measure(true) };
-  console.log(JSON.stringify({ ...summary, full: { tests: full.tests, failures: full.failed.length, preexisting }, ...arms }));
+  return { ...summary, full: { tests: full.tests, failures: full.failed.length, preexisting }, ...arms };
+}
+
+// Each child opens the file independently. Pin the same bytes that supplied the trial's basis.
+const dir = mkdtempSync(join(tmpdir(), 'mutator-replay-'));
+try {
+  const pinned = join(dir, 'selection.json');
+  writeFileSync(pinned, selection);
+  console.log(JSON.stringify(replay(['--mutator-selection', input.slice(0, split + 1) + pinned])));
+} finally {
+  rmSync(dir, { recursive: true, force: true });
 }
