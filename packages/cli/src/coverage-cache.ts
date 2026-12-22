@@ -293,7 +293,9 @@ export function planDryRun(input: {
   const recollect = (file: string, scopeId: string): boolean => {
     const results = resultsByScope.get(`${file}#${scopeId}`);
     const observed = previous.sourceCoverage?.[`${file}#${scopeId}`];
-    if (!results && !observed?.length) return false;
+    // A mutant of another shard that no test reached does not tell that no test runs the scope: the edit can be elsewhere in it.
+    const known = results?.some((r) => r.status !== 'Pending' || r.coveredBy.length > 0 || staticFilesByKey.has(r.key));
+    if (!known && !observed?.length) return false;
     for (const id of observed ?? []) {
       const module = previous.index[id]?.module;
       if (module) { files.add(module); affectedTests.add(id); }

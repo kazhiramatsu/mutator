@@ -15,6 +15,7 @@ import {
   selectPerLine,
   testFileOf,
   testFingerprint,
+  toResult,
   relativePath as relative,
 } from '@mizchi/mutator-core';
 import { applyAcceptance, staleJudge } from './accepted.ts';
@@ -450,6 +451,11 @@ export async function runMutation(options: RunOptions): Promise<Report> {
       applyTypecheck(tally, [], notInfected, typecheck, unreached);
     }
 
+    // The other shards decide the rest of the mutants, but which tests reach those is kept: a change to
+    // their code can alter the verdicts here through these tests.
+    for (const { mutant } of shard ? entries : []) {
+      if (!owns(mutant.key) && mutant.ignored === undefined) results.push(toResult(mutant, 'Pending', [], [...(merged.coverage.get(mutant.key) ?? [])]));
+    }
     // A test file not re-collected keeps the key it was planned with: its verdicts predate
     // whatever the re-collected tests wrote during this dry run.
     const savedTestFiles = Object.fromEntries(Object.entries(finalTestFiles).map(([file, key]) => [file, dryFiles.has(file) ? key : testFiles[file] ?? key]));
@@ -460,7 +466,7 @@ export async function runMutation(options: RunOptions): Promise<Report> {
         if (focus) e.focus = focus;
       }
     }
-    const { regressions, history } = reviewDetections(comparison?.results ?? [], report, priorDetections);
+    const { regressions, history } = reviewDetections(comparison?.results ?? [], report, priorDetections, comparison !== reusable);
     if (diffFiles || regressions.length || history.pendingRechecks || comparison?.testReview) {
       snapshot.testReview = {
         selection: diffFiles ? selectionReasons : comparison?.testReview?.selection ?? [],
