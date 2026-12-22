@@ -68,6 +68,18 @@ function starts(plan: Plan) {
   return [...groups.values()].map(group => group.map(r => JSON.stringify(r.unit)).sort());
 }
 
+// Retries wait for their batch to finish. Simultaneous starts can hide a different retry boundary.
+function batches(plan: Plan) {
+  const byJson = (a: unknown, b: unknown) => {
+    const left = JSON.stringify(a);
+    const right = JSON.stringify(b);
+    return left < right ? -1 : left > right ? 1 : 0;
+  };
+  return plan.batches.map(b => ({
+    workers: b.workers, units: b.units.map(u => [u.suite, u.path]).sort(byJson),
+  })).sort(byJson);
+}
+
 function recorded(tag: string, live?: ReturnType<typeof invoke>): Kpi {
   const rows = readFileSync(join(state, 'kpi.jsonl'), 'utf8').trim().split('\n')
     .map(line => JSON.parse(line) as Kpi).filter(k => k.tag === tag);
@@ -101,7 +113,13 @@ function compare(args: string[], hints: string[]) {
   }
   assert.deepEqual(selected(plain), selected(hinted), 'the evidence changed the selection, filter or risk');
   assert(hinted.mutation, 'expected mutation diagnostics from ppr');
-  return { units: selected(plain).length, ...hinted.mutation, planChanged: JSON.stringify(starts(plain)) !== JSON.stringify(starts(hinted)) };
+  const batchChange = { plain: batches(plain), hint: batches(hinted) };
+  return {
+    units: selected(plain).length,
+    ...hinted.mutation,
+    planChanged: JSON.stringify(starts(plain)) !== JSON.stringify(starts(hinted)),
+    ...(JSON.stringify(batchChange.plain) === JSON.stringify(batchChange.hint) ? {} : { batchChange }),
+  };
 }
 
 function replay(hints: string[]) {
