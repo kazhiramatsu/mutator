@@ -249,6 +249,49 @@ describe('a file a cancelled run never started', () => {
   });
 });
 
+// @cloudflare/vitest-plugin throws on messages outside its socket's lifetime (#126). A stray
+// error fails this file as unhandled.
+describe('a Workers pool', () => {
+  const socketRoot = fileURLToPath(new URL('./fixtures/socket-pool', import.meta.url));
+  const open = async (maxWorkers: number) => {
+    const session = await createSession({ root: socketRoot, include: (file) => file.includes('/socket-pool/src/'), maxWorkers });
+    expect((await session.dryRun()).failed).toEqual([]);
+    const find = (original: string) => session.mutants().find((m) => m.original === original)!.key;
+    return { session, find };
+  };
+
+  test('survives a message that arrives after a timed-out worker stopped', { timeout: 60_000 }, async () => {
+    const { session, find } = await open(1);
+    try {
+      expect((await session.runMutant(find('false'), ['test/a.test.ts#finishes'], { timeoutMs: 4000 })).status).toBe('Timeout');
+      expect((await session.runMutant(find('true'), ['test/a.test.ts#works'], { timeoutMs: 20_000 })).status).toBe('Killed');
+    } finally {
+      await session.close();
+    }
+  });
+
+  test('does not charge a slow worker start to a mutant that only runs inside tests', { timeout: 60_000 }, async () => {
+    const { session, find } = await open(2);
+    try {
+      const tests = ['test/a.test.ts#works', 'test/b.test.ts#works'];
+      // One of the two workers starts after 1500 ms; run them one at a time to wait for both.
+      for (const id of tests) expect((await session.runMutant(find('true'), [id], { timeoutMs: 1000 })).status).toBe('Killed');
+    } finally {
+      await session.close();
+    }
+  });
+
+  test('survives a cancel while another worker is starting', { timeout: 60_000 }, async () => {
+    const { session, find } = await open(2);
+    try {
+      const tests = ['test/a.test.ts#works', 'test/b.test.ts#works'];
+      expect((await session.runMutant(find('true'), tests, { timeoutMs: 20_000 })).status).toBe('Killed');
+    } finally {
+      await session.close();
+    }
+  });
+});
+
 describe('process hygiene', () => {
   test('closing a healthy session lets the Node process exit promptly', { timeout: 20_000 }, () => {
     const entry = new URL('../src/session.ts', import.meta.url).href;
