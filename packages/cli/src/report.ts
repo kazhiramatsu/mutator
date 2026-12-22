@@ -1,4 +1,4 @@
-import { relativePath as relative } from '@mizchi/mutator-core';
+import { type Mutant, relativePath as relative } from '@mizchi/mutator-core';
 import { DEFAULT_THRESHOLDS, type Thresholds } from './config.ts';
 import { reported, scoreLevel, scorePopulation } from './gate.ts';
 import { hasScore } from './status.ts';
@@ -101,13 +101,13 @@ export function formatSummary(report: Report, root: string, thresholds: Threshol
   list(lines, 'killed before, undetected now (their killing test is gone):', rest(rechecked).filter((e) => gapOf(e)), root);
   if (critical?.accepted.length) {
     lines.push('', 'accepted in critical regions:');
-    for (const e of critical.accepted) lines.push(`  ${location(e, root)}  ${oneLine(e.mutant.original)} -> ${oneLine(e.mutant.replacement)}  (${e.accepted})`);
+    for (const e of critical.accepted) lines.push(`  ${location(e, root)}  ${changeLine(e.mutant)}  (${e.accepted})`);
   }
   const { killed = [], stale = [], compileError = [] } = report.acceptance ?? {};
   const detected = new Set(killed);
-  list(lines, `accepted, but detected now - remove from ${ACCEPTED_FILE}:`, report.entries.filter((e) => detected.has(e.mutant.key)), root, true, 'acceptance.killed in --reporter agent');
+  list(lines, `accepted, but detected now - remove from ${ACCEPTED_FILE}:`, report.entries.filter((e) => detected.has(e.mutant.key)), root, 'acceptance.killed in --reporter agent');
   const noLongerTypes = new Set(compileError);
-  list(lines, `accepted, but it no longer type-checks - remove from ${ACCEPTED_FILE} or update its type:`, report.entries.filter((e) => noLongerTypes.has(e.mutant.key)), root, true, 'acceptance.compileError in --reporter agent');
+  list(lines, `accepted, but it no longer type-checks - remove from ${ACCEPTED_FILE} or update its type:`, report.entries.filter((e) => noLongerTypes.has(e.mutant.key)), root, 'acceptance.compileError in --reporter agent');
   if (stale.length > 0) lines.push('', `accepted, but the mutant no longer exists - remove from ${ACCEPTED_FILE}:`, ...stale.map((key) => `  ${key}`));
   if (report.killMatrix) killMatrixSection(lines, report.killMatrix);
   if (report.regressions?.length) lines.push('', 'detection regressed - unchanged code was detected before, review the tests:', ...report.regressions.slice(0, MAX_LISTED).map((r) => {
@@ -138,12 +138,12 @@ function killMatrixSection(lines: string[], k: KillMatrixAnalysis): void {
   section('duplicates - the same kill set:', k.duplicates.map(({ tests, kills }) => `${tests.join(' = ')}  (${plural(kills, 'kill')})`));
 }
 
-/** `more`: where the entries past MAX_LISTED can be read. */
-function list(lines: string[], heading: string, entries: readonly ReportEntry[], root: string, withKey = false, more = '--reporter json or html'): void {
+/** Each entry ends with its key, for `mutator accept` and `--only`. `more`: where the entries past MAX_LISTED can be read. */
+function list(lines: string[], heading: string, entries: readonly ReportEntry[], root: string, more = '--reporter json or html'): void {
   if (entries.length === 0) return;
   lines.push('', heading);
   for (const e of entries.slice(0, MAX_LISTED)) {
-    lines.push(`  ${location(e, root)}  ${e.status.padEnd(10)} ${oneLine(e.mutant.original)} -> ${oneLine(e.mutant.replacement)}${withKey ? `  ${e.mutant.key}` : ''}`);
+    lines.push(`  ${location(e, root)}  ${e.status.padEnd(10)} ${changeLine(e.mutant)}  ${e.mutant.key}`);
   }
   if (entries.length > MAX_LISTED) lines.push(`  … ${entries.length - MAX_LISTED} more (see ${more})`);
 }
@@ -164,7 +164,7 @@ export function formatAnnotations(report: Report, root: string): string {
       const gap = gapOf(e);
       if (!gap || (gap === 'notReached' && report.scope !== 'diff' && !critical.has(e.mutant.key))) return [];
       const { start, end } = e.mutant.location;
-      const message = `${e.mutant.mutator}: ${oneLine(e.mutant.original)} -> ${oneLine(e.mutant.replacement)} (${childProcess.has(e.mutant.key) ? `${POSSIBLY_IN_CHILD_PROCESS}; ` : ''}if equivalent: mutator accept ${e.mutant.key} --reason ...)`;
+      const message = `${e.mutant.mutator}: ${changeLine(e.mutant)} (${childProcess.has(e.mutant.key) ? `${POSSIBLY_IN_CHILD_PROCESS}; ` : ''}if equivalent: mutator accept ${e.mutant.key} --reason ...)`;
       const level = critical.has(e.mutant.key) ? 'error' : 'warning';
       const title = critical.has(e.mutant.key) ? titles.get(gap)!.criticalTitle : titles.get(gap)!.title;
       return [`::${level} file=${relative(root, e.mutant.file)},line=${start.line},col=${start.column + 1},endLine=${end.line},endColumn=${end.column + 1},title=${title}::${message}`];
@@ -176,7 +176,29 @@ function location(e: ReportEntry, root: string): string {
   return `${relative(root, e.mutant.file)}:${e.mutant.location.start.line}:${e.mutant.location.start.column + 1}`;
 }
 
-export function oneLine(text: string, max = 60): string {
-  const flat = text.replace(/\s+/g, ' ');
-  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+/** Characters of a long side shown before its difference. */
+const CONTEXT = 20;
+
+/** `original -> replacement` on one line. A side over `max` characters is cut around the first difference, which would not show otherwise. */
+export function changeLine({ original, replacement }: Pick<Mutant, 'original' | 'replacement'>, max = 60): string {
+  const before = flat(original);
+  const after = flat(replacement);
+  // LogicalOperator wraps its replacement and the operands in parentheses: compare behind the added ones.
+  const added = Math.max(0, leadingParens(after) - leadingParens(before));
+  let same = 0;
+  while (same < before.length && before[same] === after[same + added]) same++;
+  const around = (text: string, difference: number) =>
+    text.length > max && difference > max - CONTEXT ? `…${oneLine(text.slice(boundary(text, difference - CONTEXT)), max - 1)}` : oneLine(text, max);
+  return `${around(before, same)} -> ${around(after, same + added)}`;
 }
+
+const flat = (text: string) => text.replace(/\s+/g, ' ');
+const leadingParens = (text: string) => text.length - text.replace(/^\(+/, '').length;
+
+export function oneLine(text: string, max = 60): string {
+  const line = flat(text);
+  return line.length > max ? `${line.slice(0, boundary(line, max - 1))}…` : line;
+}
+
+/** `index`, or the one before it when it would split a surrogate pair (an emoji). */
+const boundary = (text: string, index: number) => (index > 0 && text.codePointAt(index - 1)! > 0xffff ? index - 1 : index);

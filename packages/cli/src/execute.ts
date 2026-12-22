@@ -5,7 +5,7 @@ import type { Checkpoint } from './checkpoint.ts';
 import type { MutationProgress } from './progress.ts';
 import type { MergedDryRun } from './coverage-cache.ts';
 import { portablePaths } from './baseline.ts';
-import { oneLine } from './report.ts';
+import { changeLine } from './report.ts';
 import type { ReportEntry } from './run.ts';
 import { type Runner, type RunnerSessionOptions, createRunnerSession } from './runner.ts';
 import { runSharded, splitByFile } from './shard.ts';
@@ -112,7 +112,7 @@ export async function executeJobs(jobs: Job[], tally: Tally, ctx: ExecuteContext
         const { mutant } = job.entry;
         skippedCostMs += prediction.costs.get(mutant.key) ?? 0;
         if (interactive) update();
-        else log(`[${resumed + executed + decided}/${total}] ${status.padEnd(8)} ${relative(root, mutant.file)}:${mutant.location.start.line} ${oneLine(mutant.original)} -> ${oneLine(mutant.replacement)}`);
+        else log(`[${resumed + executed + decided}/${total}] ${status.padEnd(8)} ${relative(root, mutant.file)}:${mutant.location.start.line} ${changeLine(mutant)}`);
         return true;
       },
     } : {}),
@@ -143,7 +143,7 @@ export async function executeJobs(jobs: Job[], tally: Tally, ctx: ExecuteContext
       const settled: ReportEntry = { mutant, status: outcome.status, source: 'run', ...failuresOf(outcome, ctx.killMatrix), coveredBy: report[index]!.coveredBy, ...(outcome.reason ? { reason: outcome.reason } : {}) };
       tally.settle(index, settled, resultOf(settled, { durationMs: outcome.durationMs }));
       if (interactive) update();
-      else log(`[${resumed + executed + decided}/${total}] ${outcome.status.padEnd(8)} ${relative(root, mutant.file)}:${mutant.location.start.line} ${oneLine(mutant.original)} -> ${oneLine(mutant.replacement)}${large && executed < jobs.length ? ` (${eta()})` : ''}`);
+      else log(`[${resumed + executed + decided}/${total}] ${outcome.status.padEnd(8)} ${relative(root, mutant.file)}:${mutant.location.start.line} ${changeLine(mutant)}${large && executed < jobs.length ? ` (${eta()})` : ''}`);
     },
   }).finally(() => {
     clearInterval(heartbeat);

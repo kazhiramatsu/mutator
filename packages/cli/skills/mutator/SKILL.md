@@ -54,7 +54,7 @@ The text summary gives the score (detected / run, in %) and lists undetected mut
 
 The label after the score is `[high]` (at or above `thresholds.high`, default 80), `[low]` (at or above `thresholds.low`, default 60) or `[danger]`. A `Survived` mutant may not have run: weak mutation decides a covered mutant that no test reaches with a different value without running it (it is listed as not infected). Only Vitest, Bun and Playwright do this, and only for mutants of side-effect-free expressions (operators, comparisons, literals); the others are reported as not detected even when no test input tells them apart.
 
-A mutant no input can observe (an *equivalent* mutant, e.g. `?.` on a value that is never nullish) is recorded with `npx mutator accept <key> --reason "..."`. The text summary shows no keys: they are in the `--reporter agent` / `json` output and in the GitHub annotations, so re-run with `--reporter agent` to get them. Statuses, reporters and warnings: [references/reports.md](references/reports.md).
+A mutant no input can observe (an *equivalent* mutant, e.g. `?.` on a value that is never nullish) is recorded with `npx mutator accept <key> --reason "..."`. The key is at the end of the mutant's line in the text summary, which lists at most 20 mutants per group; `--reporter agent` / `json` lists all of them, and GitHub annotations print the command. Statuses, reporters and warnings: [references/reports.md](references/reports.md).
 
 ## 5. Configure
 

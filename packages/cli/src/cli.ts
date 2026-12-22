@@ -13,7 +13,7 @@ import { formatHtml, formatMutationTestingJson } from './mte-report.ts';
 import { parseAcceptCli, parseCli, parseInitSkillCli, parseSelectCli, parseSkippedCli, resolveValues } from './options.ts';
 import { formatSkipped, listSkipped } from './skipped.ts';
 import { terminalProgress } from './progress.ts';
-import { formatAnnotations, formatSummary, oneLine } from './report.ts';
+import { changeLine, formatAnnotations, formatSummary } from './report.ts';
 import { SnapshotError } from './reuse.ts';
 import { BaselineError, listMutants, runMutation } from './run.ts';
 import { selectTestsSince } from './select-tests.ts';
@@ -236,7 +236,7 @@ async function accept(argv: string[]): Promise<void> {
   const where = new Map(
     keys.map((k) => {
       const m = byKey.get(k)!;
-      return [k, `${relative(root, m.file)}:${m.location.start.line}:${m.location.start.column + 1} ${oneLine(m.original)} -> ${oneLine(m.replacement)}`];
+      return [k, `${relative(root, m.file)}:${m.location.start.line}:${m.location.start.column + 1} ${changeLine(m)}`];
     }),
   );
   acceptMutants(join(root, ACCEPTED_FILE), keys, reason, where);
