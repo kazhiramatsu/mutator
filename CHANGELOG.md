@@ -1,6 +1,13 @@
 # Changelog
 
 
+## 0.5.14 - 2026-12-23
+
+### Fixed
+
+- **vitest:** Keep running when a Workers pool worker is stopped by force or a run is cancelled during its startup ([#127](https://github.com/mizchi/mutator/pull/127), [#126](https://github.com/mizchi/mutator/issues/126))
+- **vitest:** Leave test file loading out of the timeouts of mutants that only run inside tests ([#127](https://github.com/mizchi/mutator/pull/127))
+
 ## 0.5.13 - 2026-12-23
 
 ### Added
