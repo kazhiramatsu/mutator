@@ -19,6 +19,7 @@ const { positionals: [path, ...fixes], values } = parseArgs({
   options: {
     cores: { type: 'string', default: '1' }, rounds: { type: 'string', default: '1' },
     history: { type: 'string', default: 'all' }, direction: { type: 'string', default: 'both' },
+    compare: { type: 'string' },
   },
 });
 assert(path && fixes.every(id => revisions.some(([fix]) => fix === id)), 'expected path/to/polyproctor [fix ...]');
@@ -29,15 +30,19 @@ const histories = { all: ['empty', 'coverage', 'learned'], empty: ['empty'], rec
 assert(Object.hasOwn(histories, values.history), '--history must be all, empty, coverage or recorded');
 assert(['both', 'forward', 'revert'].includes(values.direction), '--direction must be both, forward or revert');
 const modes = histories[values.history as keyof typeof histories];
-const ppr = join(repo, 'bin/ppr.mjs');
+const planners = [repo, ...(values.compare ? [realpathSync(values.compare)] : [])].map(root => ({
+  cli: join(root, 'bin/ppr.mjs'),
+  revision: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(),
+}));
+const ppr = planners[0]!.cli;
 const mutator = join(repo, 'node_modules/@mizchi/mutator/dist/cli.js');
 const replay = join(import.meta.dirname, 'polyproctor-replay.ts');
 const source = (...args: string[]) => execFileSync('git', args, { cwd: repo, maxBuffer: 32 * 1024 * 1024 });
 const version = execFileSync(process.execPath, [mutator, '--version'], { encoding: 'utf8' }).trim();
-const host = { ppr: source('rev-parse', 'HEAD').toString().trim(), mutator: version, node: process.version, cores: Number(values.cores) };
+const host = { mutator: version, node: process.version, cores: Number(values.cores) };
 
 type Plan = { schedule: { startMs: number; batch: { workers: number; units: { path: string }[] } }[] };
-type Kpi = { tag?: string; failedUnits: string[]; firstFailureMs?: number; startedAt: number; startupMs: number };
+type Kpi = { tag?: string; failed: string[]; failedUnits: string[]; firstFailureMs?: number; startedAt: number; startupMs: number };
 type Run = {
   epochMs: number;
   batches: { batch: { units: { path: string }[] }; endMs: number; retries?: { startMs: number }[] }[];
@@ -115,42 +120,52 @@ function experiment(dir: string, fix: string, revision: string, forward: boolean
     assert.equal(report.schemaVersion, 1);
     assert.equal(report.basis, changed.length ? 'snapshot' : 'static');
     write('.proctor/selection.json', initial);
-    const plainPlan: Plan | null = JSON.parse(node(ppr, 'plan', '--config', 'proctor.self.json', '--cores', values.cores,
-      '--strategy', 'optimized', '--affected', '--json'));
-    const coldPlan = history === 'empty' && values.cores === '1'
-      ? JSON.parse(node(replay, ppr, 'self=.proctor/selection.json', '--cores', '4')).optimized : undefined;
-    let reference: string | undefined;
+    const variants = planners.map(({ cli, revision }) => ({
+      cli, revision, reference: undefined as string | undefined,
+      plainPlan: JSON.parse(node(cli, 'plan', '--config', 'proctor.self.json', '--cores', values.cores,
+        '--strategy', 'optimized', '--affected', '--json')) as Plan | null,
+      coldPlan: history === 'empty' && values.cores === '1'
+        ? JSON.parse(node(replay, cli, 'self=.proctor/selection.json', '--cores', '4')).optimized : undefined,
+    }));
+    // Each version has its own control. Counterbalance version order independently of hint order.
+    let controlFailures: string[] | undefined;
     for (let round = 0; round < rounds; round++) {
-      const hintFirst = (index + round + Number(history === 'learned')) % 2 === 1;
-      const started = performance.now();
-      const json = select();
-      const selectionMs = Math.round(performance.now() - started);
-      assert.equal(json, initial, 'selection changed across trials');
-      const r = JSON.parse(node(replay, ppr, 'self=.proctor/selection.json', '--run', '--cores', values.cores,
-        '--selection-ms', String(selectionMs), ...(hintFirst ? ['--hint-first'] : []), ...(reference ? ['--reference-tag', reference] : [])));
-      reference ??= `mutator:${r.trial}:full`;
-      assert.deepEqual(frozen(), before, 'coverage or timing history changed during replay');
-      const records: Kpi[] = read(state + 'kpi.jsonl').trim().split('\n').map(line => JSON.parse(line));
-      const control = records.find(k => k.tag === reference)!;
-      // In this isolated checkout the two arms always run last. Cross-check their clocks against the tags.
-      const runs: Run[] = r.optimized.batchChange ? readdirSync(file(state + 'runs')).sort().slice(-2)
-        .map(id => JSON.parse(read(state + 'runs/' + id + '/result.json'))) : [];
-      for (const arm of ['plain', 'hint']) {
-        const k = records.find(k => k.tag === `mutator:${r.trial}:${arm}`);
-        if (k?.firstFailureMs !== undefined) r[arm].firstFailureMs = k.firstFailureMs;
-        if (r.optimized.batchChange) {
-          assert(k);
-          const run = runs.find(run => Math.abs(run.epochMs - k.startedAt - k.startupMs) <= 1);
-          assert(run, 'missing actual batch measurements for ' + arm);
-          r[arm].retries = run.batches.flatMap(b => (b.retries ?? []).map(retry => ({
-            batch: b.batch.units.map(u => u.path), endMs: Math.round(b.endMs), retryStartMs: Math.round(retry.startMs),
-          })));
+      const reverse = round % 4 === 1 || round % 4 === 2;
+      for (const variant of reverse ? variants.toReversed() : variants) {
+        const { cli, plainPlan, coldPlan, reference } = variant;
+        const hintFirst = (index + round + Number(history === 'learned')) % 2 === 1;
+        const started = performance.now();
+        const json = select();
+        const selectionMs = Math.round(performance.now() - started);
+        assert.equal(json, initial, 'selection changed across trials');
+        const r = JSON.parse(node(replay, cli, 'self=.proctor/selection.json', '--run', '--cores', values.cores,
+          '--selection-ms', String(selectionMs), ...(hintFirst ? ['--hint-first'] : []), ...(reference ? ['--reference-tag', reference] : [])));
+        variant.reference ??= `mutator:${r.trial}:full`;
+        assert.deepEqual(frozen(), before, 'coverage or timing history changed during replay');
+        const records: Kpi[] = read(state + 'kpi.jsonl').trim().split('\n').map(line => JSON.parse(line));
+        const control = records.find(k => k.tag === variant.reference)!;
+        controlFailures ??= control.failed.toSorted();
+        assert.deepEqual(control.failed.toSorted(), controlFailures, 'planners disagree on the control failures');
+        // In this isolated checkout the two arms always run last. Cross-check their clocks against the tags.
+        const runs: Run[] = r.optimized.units ? readdirSync(file(state + 'runs')).sort().slice(-2)
+          .map(id => JSON.parse(read(state + 'runs/' + id + '/result.json'))) : [];
+        for (const arm of ['plain', 'hint']) {
+          const k = records.find(k => k.tag === `mutator:${r.trial}:${arm}`);
+          if (k?.firstFailureMs !== undefined) r[arm].firstFailureMs = k.firstFailureMs;
+          if (r.optimized.units) {
+            assert(k);
+            const run = runs.find(run => Math.abs(run.epochMs - k.startedAt - k.startupMs) <= 1);
+            assert(run, 'missing actual batch measurements for ' + arm);
+            r[arm].retries = run.batches.flatMap(b => (b.retries ?? []).map(retry => ({
+              batch: b.batch.units.map(u => u.path), endMs: Math.round(b.endMs), retryStartMs: Math.round(retry.startMs),
+            })));
+          }
         }
+        const diagnostic = ranks(plainPlan, control.failedUnits, report);
+        assert.equal(diagnostic.hits.length, r.optimized.matchedUnits);
+        if ('plainRank' in diagnostic && !r.plain.missed.length && !r.plain.extra.length) assert.equal(diagnostic.plainRank, r.plain.firstFailRank);
+        console.log(JSON.stringify({ ppr: variant.revision, ...host, fix, direction, history, round, hintFirst, base, files: tests.length, mutation, diagnostic, coldPlan, ...r }));
       }
-      const diagnostic = ranks(plainPlan, control.failedUnits, report);
-      assert.equal(diagnostic.hits.length, r.optimized.matchedUnits);
-      if ('plainRank' in diagnostic && !r.plain.missed.length && !r.plain.extra.length) assert.equal(diagnostic.plainRank, r.plain.firstFailRank);
-      console.log(JSON.stringify({ ...host, fix, direction, history, round, hintFirst, base, files: tests.length, mutation, diagnostic, coldPlan, ...r }));
     }
     apply(false);
   }
