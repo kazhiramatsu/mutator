@@ -2,6 +2,8 @@
 
 **Status** · Opt-in on Node.js 24+. The versioned report and Node API ship in mutator 0.5.13. The exact-edit comparison below runs only in the benchmark.
 
+The [paired history experiment](#paired-history-experiment) found the largest change on a first run of polyproctor. A prior detection often brought the first observed failure forward. With retries enabled, producing the report on demand still delayed confirmation.
+
 ## Tracking issues
 
 - [mutator #123](https://github.com/mizchi/mutator/issues/123) tracks the versioned selection report, JSON Schema and Node API.
@@ -104,6 +106,94 @@ All times below are in milliseconds. Rank is the first confirmed failing unit's 
 
 The median JSON cost was 613.5 ms (nearest-rank p90 728 ms). Among the nine clean baselines the on-demand estimate was faster twice and slower seven times, with a median paired change of +344 ms. The schedules were identical, so variation in measured run time provides no evidence of faster scheduling. In `63c00a8`, the only case where the first failing unit ranked below first, four files had evidence but none tied with a file without evidence.
 
+## Paired history experiment
+
+**Keep generation off the default CI path.** With one worker, generating the report on demand added a median 183 ms to a confirmed failure (39 pairs) and 201 ms to a passing run (33 pairs). Having a report ready yielded median changes of −3 ms and +4 ms respectively. The paired differences include run-to-run variation.
+
+We used [polyproctor a6fe901](https://github.com/mizchi/polyproctor/commit/a6fe90107be767cb7fe95ed0a68517c75efdc407), the published mutator 0.5.13 and Vitest 5.1.2 on the same Apple M5 (10 cores, 32 GiB, macOS 26.6.2, Node 24.24.0). The [driver](../bench/polyproctor-history.ts) took the twelve source patches above in both directions. Reverting a fix kept the test revision in the table. Applying it kept the parent's tests. Each baseline passed before the edit. An old assertion can legitimately fail under a new behavior, so the rows are classified by the edited control's outcome.
+
+For this experiment the entire control is the same test panel used for mutation sampling (affected, blocks, comments, coverage, results and scope). Before `4695bce` there was no scope test file. These controls cover 86–121 tests and can include module load failures when a revert removes an export. They cannot establish recall for the rest of the repository. The broader 40-file study above answers a different question.
+
+### What changed the order
+
+Each row covers the same 24 edits. The candidate count is the sum of selected files across those edits. The other counts are edits with a matching file, a mixed tie, a change to scheduled starts or a better first-failure rank. There were 13 failing and 11 passing controls per row.
+
+| Polyproctor state | Candidates | Matched files | Edits with matches | Mixed ties | Order changed | Better rank |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| No prior record | 143 | 43 | 22 | 22 | 22 | 12 |
+| Coverage map, no learned unit times | 92 | 44 | 22 | 4 | 4 | 2 |
+| Coverage and learned unit times | 92 | 44 | 22 | 0 | 0 | 0 |
+
+70 of 72 comparisons had multiple candidates. Neither arm missed a failure or produced an extra one. The sequential and one-core optimized planners agreed on which edits changed order. With no prior record, polyproctor ran the whole panel. In four-core optimized **plans** for that state, 19 edits had mixed ties and none changed the scheduled start groups.
+
+With no prior record, 11 of the 13 failing edits produced an earlier **first observed failure** even after adding selection cost (median change −706 ms). None confirmed the failure sooner (median change +184 ms). For example, reverting `5b207be` moved the first failing file from second to first, but that file took longer to fail. The first observation came 1,048 ms later including selection.
+
+With a coverage map and no learned unit times, both directions of `63c00a8` and `4695bce` changed order. After learning times, no ties remained. As an offline check, moving all detecting files to the front while preserving order inside each group would improve rank in 7 of 13 failing learned cases. This estimates rank only. It ignores the duration of each file, and the smoke-test counterexample above still applies.
+
+### When the first failure and the verdict disagree
+
+We repeated the two failing edits that changed order with a coverage map. Each row summarizes [six additional pairs](benchmarks/polyproctor-repeats-2026-12-23.jsonl), three in each arm order. The control ran once per row. All four rows reproduced the control failures. Negative times mean earlier results with evidence. The first observation includes selection. Ready and on demand measure the confirmed verdict. Times are median paired changes in ms, followed by the mean and sample standard deviation for the on-demand verdict.
+
+| Reverted fix | Cores | First rank | First observation | Ready | On demand | On demand, mean ± SD |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `63c00a8` | 1 | 5 → 1 | −1,378 | +32.5 | +221.5 | +217.0 ± 54.1 |
+| `4695bce` | 1 | 6 → 3 | −303.5 | +5.5 | +235.5 | +233.7 ± 10.9 |
+| `63c00a8` | 4 | 1 → 1 | +192.5 | −17 | +171.5 | +167.3 ± 42.2 |
+| `4695bce` | 4 | 1 → 1 | +229 | +163 | +395.5 | +393.8 ± 19.0 |
+
+The initial one-core `63c00a8` pair saved 129 ms on demand. None of the six repeats saved time. The suite allows one retry. A failed test can be visible early, but the [executor](https://github.com/mizchi/polyproctor/blob/a6fe90107be767cb7fe95ed0a68517c75efdc407/src/executor.ts#L729-L762) starts retries after the batch ends.
+
+**Batch membership matters even when ranks stay fixed.** At four cores, `4695bce` started all six files together. The [planner](https://github.com/mizchi/polyproctor/blob/a6fe90107be767cb7fe95ed0a68517c75efdc407/src/planner.ts#L290-L306) can break a tie before dividing work into batches. In the final batches there were zero mixed ties. The failing `scope.test.ts` shared a batch with coverage and results without hints, and with affected and blocks with hints. In [six more instrumented pairs](benchmarks/polyproctor-batches-2026-12-23.jsonl) its retry started 156–184 ms later (median +171 ms). The ready verdict moved by +169.5 ms. This is a cost even with the report already available.
+
+### Breaking ties inside the chosen batches
+
+We compared polyproctor `1b5d740` with `722d389` on the two failing reversions above. The candidate chooses the probe, partitions and worker counts without detections. It then promotes detecting files only among tied positions in the same batch. A change that would lengthen the batch in the model is discarded. A mixed tie counts an opportunity, even when every file starts at once.
+
+The [paired runs](benchmarks/polyproctor-local-2026-12-23.jsonl) use the same six-file panel, coverage without learned timings, Node 24.24.0 and the mutator 0.5.13 installed by polyproctor. Each version ran six pairs per edit and core count. The versions shared a frozen report and coverage map within each experiment. Each had its own full-panel control. Each number below is the median of the six differences **with hints minus without hints**, in ms. First observation and on-demand verdict include generating the report. Retry start uses the executor clock. Ready verdict includes startup and uses a report already on disk.
+
+| Reverted fix | Cores | Planner | First rank | First observation | Retry start | Ready verdict | On-demand verdict |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| `4695bce` | 4 | `1b5d740` | 1 → 1 | +232.5 | +172.5 | +168 | +401.5 |
+| `4695bce` | 4 | `722d389` | 1 → 1 | +221.5 | +2 | +1 | +233 |
+| `4695bce` | 1 | `1b5d740` | 6 → 3 | −374.5 | −65.5 | −41.5 | +192 |
+| `4695bce` | 1 | `722d389` | 6 → 3 | −315.5 | +9.5 | +61 | +320 |
+| `63c00a8` | 4 | `1b5d740` | 1 → 1 | +187.5 | +20 | +27.5 | +224.5 |
+| `63c00a8` | 4 | `722d389` | 1 → 1 | +227 | +49.5 | +59 | +257.5 |
+| `63c00a8` | 1 | `1b5d740` | 5 → 1 | −1,405 | −28 | −26.5 | +169.5 |
+| `63c00a8` | 1 | `722d389` | 5 → 1 | −1,406 | +52 | +56 | +251.5 |
+
+At four cores the old planner changed batch membership in 12 of 12 pairs, the candidate in zero. All files still started together. For `4695bce`, the failing file stayed with coverage and results, and the extra wait to retry fell from 169–184 ms to a range of −31 to +16 ms. For `63c00a8`, both versions had noisy retry times and the ready verdict did not improve. Keeping the grouping stable prevents the specific regression seen for `4695bce`. It cannot remove run-to-run variation.
+
+With one core, the candidate brought the first observation forward on all 12 pairs, including JSON generation. It preserved both rank gains. The confirmed verdict still waited for a retry. With generation included, none of the 24 candidate pairs confirmed a failure sooner. Two of the old one-core `63c00a8` plain trials took over 6 s to confirm, compared with about 4.5 s for the other four. All observations are included. Across all 48 pairs, neither arm missed or added a failure against its panel control. These are two failing edits, each measured repeatedly. They do not establish a speedup on other projects or on passing runs.
+
+To compare two checkouts, install the locked dependencies in both, build each CLI and run the following with the candidate first. The driver alternates the first arm every round and reverses the planner order in rounds 2, 3 and 6. It checks that each selection matches the first report byte for byte. The JSONL records one pair per line, keyed by `fix`, `cores`, `round` and `ppr`.
+
+```sh
+for cores in 1 4; do
+  node bench/polyproctor-history.ts ../polyproctor --compare ../polyproctor-main \
+    --history coverage --direction revert --rounds 6 --cores "$cores" 63c00a8 4695bce
+done
+```
+
+### Reproducing the original study
+
+Use a full polyproctor checkout at the revision above with its locked dependencies installed. Run from mutator on Node 24+. The [main observations](benchmarks/polyproctor-history-2026-12-23.jsonl) contain one pair per edit and state, including all zero-effect rows.
+
+```sh
+node bench/polyproctor-history.ts ../polyproctor --history recorded > recorded.jsonl
+node bench/polyproctor-history.ts ../polyproctor --history empty > empty.jsonl
+for cores in 1 4; do
+  node bench/polyproctor-history.ts ../polyproctor --history coverage --direction revert \
+    --cores "$cores" --rounds 6 63c00a8 4695bce > "repeats-$cores.jsonl"
+done
+```
+
+Each command makes disposable Git repositories, copies the current Vitest shim and temp-directory cleanup, and splits the jsdom directive inside a historical test string as in §102. It builds before timing. The baseline mutator run samples one mutant per changed TypeScript line with one worker and a 25 s budget. The 44 snapshot runs reported 3.5–17.0 s each (median 7.4 s), outside the timed path. The JavaScript-only edit `9d80bc3` used static selection. Separate invocations sample independently, so the detecting files can differ. The two recorded states share the same selection bytes.
+
+The driver checks that the coverage map and learned history are unchanged across each pair and alternates the first arm. Times include startup. For a failure use `verdictMs` after retries, for a pass use `wallMs`. Ready time is `hint.totalMs - selectionMs`. On-demand time is `hint.totalMs`, which adds a separately timed CLI invocation after a warm-up. Differences are computed per pair before taking the median. The empty-state rows also contain the first observation (`firstFailureMs`, from batch execution start) and the four-core plan (`coldPlan`).
+
+The initial observations and repeats predate the batch diagnostic. The last six pairs of the original study use the four-core command above with `4695bce` only. The driver now joins each tagged KPI to its actual run by start time and records the batch end and retry start in `retries` even when the batch membership stays the same.
+
 ## Replaying a real change
 
 Use a disposable checkout with a learned ppr baseline and a compatible mutator snapshot. Apply one edit, leaving the baseline tests in place. From the edited checkout, generate the report with the baseline mutation settings. Use an absolute path to the candidate ppr when testing changes to ppr itself.
@@ -137,6 +227,7 @@ Each invocation writes one JSON line. The script sets `PPR_KPI_TAG` to `mutator:
 | `matchedUnits` | Distinct selected suite and file pairs that have a detection. |
 | `mixedTies` | Number of groups in the chosen batches with equal primary sort keys and both detecting and other files. Use the same worker count and comparison as the planner. |
 | `planChanged` | Compare the final sequence of scheduled start groups against the plain arm. Order within a simultaneous start group is immaterial. |
+| `batchChange` | When batch membership or worker counts differ, report each arm's groups of suite and file pairs. Ignore permutations within a batch and the order of the batches. |
 | `totalMs` | `startupMs + verdictMs` on failure or `startupMs + wallMs` on success, plus `selectionMs` for the hinted arm. With no selected units, the plain arm costs zero and the hinted arm costs `selectionMs`. |
 
 The script reports `missed` and `extra` test identities separately. A matching exit code alone can hide a missed failure.
