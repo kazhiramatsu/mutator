@@ -38,7 +38,7 @@ cargo mutator --since origin/main -j 2
   dependencies, generated code or test inputs the selector cannot see.
 
 Changes to tests, Cargo manifests, lockfiles, build scripts and toolchain settings
-trigger full selection. So do removed Rust files, unreplaced deletions and edits
+select the entire inventory before the reuse check. So do removed Rust files, unreplaced deletions and edits
 outside known mutation scopes. Selection is based on source locations. It cannot
 find every caller or track arbitrary inputs such as data read by a test.
 
@@ -49,20 +49,59 @@ cargo mutator --since origin/main --cache-key local-v1 --json
 cargo mutator --all --cache-key local-v1 --list --json
 ```
 
-Reuse is opt-in. A second run on the same tree can skip the previously tested
-mutants, including when expanding a diff to `--all`. The cache holds one workspace
-fingerprint under `target/mutator/verdicts.json`. It includes the key, rustc and
-cargo-mutants versions, tracked and non-ignored untracked workspace file contents
-and Cargo.lock. Editing any of these inputs invalidates the entire cache. Caching
-requires Git and does not support symlinks or submodules. Change the key when
-other inputs change, including environment variables, ignored fixtures, external
-path dependencies or build flags. Omit the key if those inputs cannot be tracked.
+Reuse is opt-in. The JSON `id` combines the package, file, qualified function,
+mutation kind, description, replacement and occurrence within the function.
+Source coordinates appear in the current cargo-mutants `name` used for execution.
+Inserting blank lines or ordinary comments above a function preserves its IDs.
+Repeated operators have distinct IDs. Renaming a file or function changes them.
+
+With `--cache-key`, Rust files are compared by token stream so layout-only changes
+can reuse results. Files containing explicit location or include macros, build
+scripts and unparseable inputs use their bytes. The cache includes the key, rustc
+and cargo-mutants versions, tracked and non-ignored untracked workspace files
+and Cargo.lock. Caching requires Git and does not support symlinks or submodules.
+The two modes use separate files under `target/mutator/` named `verdicts-v2.json`
+and `coverage-v2.json`. The original position-based cache is ignored.
 
 Only caught and missed results from completed batches with a successful baseline
 are reusable. A missing or duplicate result, an unexpected name, an inconsistent
 exit code or a change to inputs during execution prevents the cache update.
-cargo-mutants reports a workspace verdict. The planner uses one aggregate test
-unit internally and produces no per-test attribution for polyproctor.
+Change the key for other inputs including environment variables, ignored fixtures,
+external dependencies, source-sensitive macros and build flags. Use `--all`
+without a cache key for an independent check.
+
+## Reuse across test and function edits
+
+Use `--coverage` with `--cache-key` for a workspace using standard Rust libtest.
+Install the LLVM tools for the active compiler. You can also set `LLVM_COV` and
+`LLVM_PROFDATA` to matching binaries.
+
+```sh
+rustup component add llvm-tools-preview
+cargo mutator --all --coverage --cache-key local-v1 -j 2
+# After editing a test, check every mutant for reuse and run the affected ones.
+cargo mutator --all --coverage --cache-key local-v1 -j 2 --json
+```
+
+- On the first execution and after a syntax change, an instrumented build runs
+  each non-ignored libtest case separately. The build disables the compiler
+  cache wrapper to keep profile paths local. This can be expensive on large suites.
+- Each mutant's `coveredBy` lists the test cases that executed its enclosing
+  function. A change to the set of hitting tests, their bodies, or another
+  function they executed invalidates the aggregate verdict. Unmapped tests
+  and changes to unobserved code trigger conservative invalidation. A missing
+  hit never justifies skipping a new mutant.
+- Selection still happens first. Use `--all` to consider callers outside a diff.
+  The tests for each pending mutant still run across the workspace. Coverage
+  cannot identify which individual test killed a mutant for polyproctor.
+- `--list` never collects coverage. When `coveragePending` is true the preview
+  assumes no reuse until the next execution measures the new inputs.
+
+Coverage is an experimental optimization. It observes unmutated libtest executions,
+excludes doctests and cannot predict paths reached only under mutation. Custom
+harnesses, shared state, build configurations that differ between profiling and
+execution, or location-sensitive behavior can invalidate these assumptions.
+Run an uncached full check before relying on the result.
 
 ## Output and exit status
 
@@ -74,8 +113,9 @@ and pending outcomes are null.
 
 Partial runs use exact name filters, split into batches to bound command size.
 Each batch runs its own baseline and saves native output under
-`target/mutator/run-*/batch-*/mutants.out/`. With no pending mutants, no baseline
-runs. A clean diff alone says nothing about the rest of the workspace.
+`target/mutator/run-*/batch-*/mutants.out/`. If a fresh coverage measurement
+allows reusing all selected results, the ordinary workspace baseline still runs.
+A clean diff alone says nothing about the rest of the workspace.
 
 | Exit | Meaning |
 | --- | --- |

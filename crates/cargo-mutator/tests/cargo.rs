@@ -146,6 +146,10 @@ fn changed_function_and_project_cache() {
     let repeat = run(root, &["--all"], 2);
     assert_eq!(repeat["run"], 0);
     assert_eq!(repeat["missed"], complete["missed"]);
+    fs::write(&source, format!("\n\n{}", before.replace("y + 1", "1 + y"))).unwrap();
+    let moved = run(root, &["--all", "--list"], 0);
+    assert_eq!(moved["reused"], 10);
+    assert_eq!(moved["missed"], complete["missed"]);
 
     let edited = before.replace("x - 1", "x - 2");
     fs::write(&source, &edited).unwrap();
@@ -193,4 +197,126 @@ fn changed_function_and_project_cache() {
     )
     .unwrap();
     assert_eq!(run(root, &["--list"], 0)["selected"], 10);
+}
+
+#[test]
+fn coverage_rechecks_only_affected_functions_and_matches_full() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let git = |args: &[&str]| command(root, "git", args, 0);
+    git(&["init", "-q"]);
+    fs::create_dir(root.join("src")).unwrap();
+    fs::create_dir(root.join("tests")).unwrap();
+    fs::write(root.join(".gitignore"), "/target/\n").unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname=\"demo\"\nversion=\"0.1.0\"\nedition=\"2024\"\n",
+    )
+    .unwrap();
+    let source = root.join("src/lib.rs");
+    let tests = root.join("tests/check.rs");
+    let original = "pub fn plus(x: i32) -> i32 { 1 + x }\n\npub fn sub(x: i32) -> i32 { x - 1 }\n";
+    let strong = "#[test] fn add() { assert_eq!(demo::plus(2), 3); }\n#[test] fn subtract() { assert_eq!(demo::sub(7), 6); }\n";
+    fs::write(&source, original).unwrap();
+    fs::write(&tests, strong).unwrap();
+    command(root, "cargo", &["generate-lockfile"], 0);
+    git(&["add", "."]);
+    git(&[
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "--no-gpg-sign",
+        "-qm",
+        "base",
+    ]);
+    let ids = |report: &Value| {
+        report["mutants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["id"].as_str().unwrap().to_owned())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let cold = run(root, &["--all", "--coverage"], 0);
+    assert_eq!(cold["run"], 10);
+    assert_eq!(ids(&cold).len(), 10);
+    for row in cold["mutants"].as_array().unwrap() {
+        let covered = row["coveredBy"].as_array().unwrap();
+        assert_eq!(covered.len(), 1);
+        let expected = if row["name"].as_str().unwrap().contains("plus") {
+            "::add"
+        } else {
+            "::subtract"
+        };
+        assert!(covered[0].as_str().unwrap().ends_with(expected), "{row}");
+    }
+    fs::write(&source, format!("// shifted\n\n{original}")).unwrap();
+    let shifted = run(root, &["--all", "--coverage", "--list"], 0);
+    assert_eq!(ids(&shifted), ids(&cold));
+    assert_ne!(cold["mutants"][0]["name"], shifted["mutants"][0]["name"]);
+    assert_eq!(shifted["reused"], 10);
+    fs::write(&tests, strong.replace("plus(2), 3", "plus(0), 1")).unwrap();
+    let pending = run(root, &["--coverage", "--list"], 0);
+    assert_eq!(pending["coveragePending"], true);
+    assert_eq!(pending["reused"], 0);
+    let weak = run(root, &["--coverage"], 2);
+    assert_eq!(weak["run"], 5);
+    assert_eq!(weak["reused"], 5);
+    assert_eq!(weak["missed"], 2);
+    for row in weak["mutants"].as_array().unwrap() {
+        assert_eq!(
+            row["decision"] == "run",
+            row["name"].as_str().unwrap().contains("plus")
+        );
+    }
+    let full = command(
+        root,
+        env!("CARGO_BIN_EXE_cargo-mutator"),
+        &["--all", "--json", "-j", "2"],
+        2,
+    );
+    let reference: Value = serde_json::from_slice(&full.stdout).unwrap();
+    let outcomes = |report: &Value| {
+        report["mutants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| (m["name"].as_str().unwrap().to_owned(), m["outcome"].clone()))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    assert_eq!(outcomes(&weak), outcomes(&reference));
+    let repeat = run(root, &["--all", "--coverage"], 2);
+    assert_eq!(repeat["run"], 0);
+    assert_eq!(outcomes(&repeat), outcomes(&reference));
+    fs::write(&tests, strong).unwrap();
+    let restored = run(root, &["--coverage"], 0);
+    assert_eq!(restored["run"], 5);
+    assert_eq!(restored["missed"], 0);
+    fs::write(&source, original.replace("1 + x", "x + 1")).unwrap();
+    let edited = run(root, &["--all", "--coverage"], 0);
+    assert_eq!(edited["run"], 5);
+    assert_eq!(edited["reused"], 5);
+    fs::write(&tests, strong.lines().nth(1).unwrap()).unwrap();
+    let removed = run(root, &["--coverage"], 2);
+    assert_eq!(removed["run"], 5);
+    assert_eq!(removed["missed"], 5);
+    assert_eq!(removed["reused"], 5);
+    fs::write(&tests, strong).unwrap();
+    let added = run(root, &["--coverage", "--all"], 0);
+    assert_eq!(added["run"], 5);
+    assert_eq!(added["missed"], 0);
+    fs::write(&tests, strong.replace("plus(2), 3", "plus(2), 9")).unwrap();
+    command(
+        root,
+        env!("CARGO_BIN_EXE_cargo-mutator"),
+        &["--coverage", "--all", "--cache-key", "fixture"],
+        4,
+    );
+    fs::write(&tests, strong).unwrap();
+    assert_eq!(
+        run(root, &["--all", "--coverage", "--list"], 0)["reused"],
+        10
+    );
 }

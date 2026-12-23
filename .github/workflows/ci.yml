@@ -36,5 +36,6 @@ jobs:
           key: cargo-mutants-27.1.0-${{ runner.os }}-${{ runner.arch }}
       - if: steps.cargo-mutants.outputs.cache-hit != 'true'
         run: cargo install cargo-mutants --locked --debug --version 27.1.0
+      - run: rustup component add llvm-tools-preview
       - name: Compare and run Rust mutants in a temporary workspace
         run: cargo test -p cargo-mutator --locked --features e2e --test cargo

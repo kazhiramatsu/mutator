@@ -100,9 +100,12 @@ dependencies = [
  "blake3",
  "clap",
  "mutator-core",
+ "proc-macro2",
+ "quote",
  "regex",
  "serde",
  "serde_json",
+ "syn",
  "tempfile",
 ]
 

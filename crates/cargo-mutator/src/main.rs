@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 mod cache;
 mod changes;
+mod coverage;
+mod inputs;
 mod runner;
 
 use anyhow::{Context, Result, ensure};
@@ -50,6 +52,9 @@ struct Args {
     /// Enable verdict reuse. Change this key when external test inputs change.
     #[arg(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
     cache_key: Option<String>,
+    /// Measure individual libtest cases with LLVM to reuse unaffected results across edits.
+    #[arg(long, requires = "cache_key")]
+    coverage: bool,
     /// Parallel jobs passed to cargo-mutants.
     #[arg(short = 'j', long)]
     jobs: Option<std::num::NonZeroUsize>,
@@ -68,8 +73,12 @@ fn read(command: &mut Command) -> Result<String> {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct Row<'a> {
+    id: &'a str,
     name: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    covered_by: Option<Vec<String>>,
     decision: &'static str,
     outcome: Option<Outcome>,
 }
@@ -82,6 +91,7 @@ struct Report<'a> {
     run: usize,
     reused: usize,
     missed: usize,
+    coverage_pending: bool,
     full_reason: Option<String>,
     mutants: Vec<Row<'a>>,
 }
@@ -118,7 +128,15 @@ fn execute(args: Args) -> Result<u8> {
         .iter()
         .filter(|c| changes.matches(c, mode))
         .collect();
-    let mut cache = cache::Cache::load(args.cache_key.as_deref())?;
+    let mut cache = cache::Cache::load(
+        args.cache_key.as_deref(),
+        args.coverage,
+        args.list || selected.is_empty(),
+        &candidates,
+    )?;
+    if cache.pending && !selected.is_empty() {
+        eprintln!("coverage pending: preview is conservative until the tests have been profiled");
+    }
     let mut rows = cache.plan(&selected)?;
     let names: Vec<_> = rows
         .iter()
@@ -140,12 +158,25 @@ fn execute(args: Args) -> Result<u8> {
         for row in &mut rows {
             if let Some(&value) = outcomes.get(row.name) {
                 row.outcome = Some(value);
-                cache.record(row.name, value);
+                cache.record(row.id, value);
             }
         }
-        if let Some(key) = args.cache_key {
-            cache.save(&key)?;
+    } else if cache.measured {
+        // New test inputs still have to pass the ordinary workspace baseline.
+        if !Command::new("cargo")
+            .args(["test", "--workspace"])
+            .stdout(std::io::stderr())
+            .status()?
+            .success()
+        {
+            return Ok(4);
         }
+    }
+    if !args.list
+        && (cache.measured || !names.is_empty())
+        && let Some(key) = &args.cache_key
+    {
+        cache.save(key)?;
     }
     let missed = rows
         .iter()
@@ -157,6 +188,7 @@ fn execute(args: Args) -> Result<u8> {
         run: names.len(),
         reused: selected.len() - names.len(),
         missed,
+        coverage_pending: cache.pending && !selected.is_empty(),
         full_reason: changes.reason,
         mutants: rows,
     };
@@ -205,7 +237,11 @@ fn main() -> ExitCode {
         Ok(code) => ExitCode::from(code),
         Err(e) => {
             eprintln!("cargo mutator: {e:#}");
-            ExitCode::FAILURE
+            if e.is::<coverage::BaselineFailed>() {
+                ExitCode::from(4)
+            } else {
+                ExitCode::FAILURE
+            }
         }
     }
 }

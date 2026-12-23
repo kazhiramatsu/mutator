@@ -10,6 +10,6 @@ rust-parity:
     cargo build --locked -p mutator-core --example planner
     MUTATOR_RUST_CHECK=1 pnpm exec vitest run packages/core/test/plan.test.ts packages/core/test/diff.test.ts
 
-# Requires cargo-mutants in PATH.
+# Requires cargo-mutants and LLVM coverage tools for the active rustc.
 cargo-e2e:
     cargo test -p cargo-mutator --locked --features e2e --test cargo

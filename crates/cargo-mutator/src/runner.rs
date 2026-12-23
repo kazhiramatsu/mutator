@@ -12,6 +12,7 @@ use std::{
 #[derive(Deserialize)]
 struct Position {
     line: usize,
+    column: usize,
 }
 
 #[derive(Deserialize)]
@@ -39,8 +40,13 @@ struct Function {
 
 #[derive(Deserialize)]
 pub struct Candidate {
+    #[serde(skip)]
+    pub id: String,
     pub name: String,
     pub file: String,
+    package: String,
+    genre: String,
+    replacement: String,
     span: Span,
     function: Option<Function>,
 }
@@ -57,8 +63,35 @@ impl Candidate {
     pub fn scope_id(&self) -> &str {
         self.function
             .as_ref()
-            .map_or(&self.name, |f| &f.function_name)
+            .map_or(&self.id, |f| &f.function_name)
     }
+}
+
+// cargo-mutants uses current coordinates for --re. Keep those names for
+// execution and use an occurrence number within the function for storage.
+fn identify(candidates: &mut [Candidate]) -> Result<()> {
+    let mut sites: Vec<_> = candidates.iter_mut().collect();
+    sites.sort_by_key(|c| (c.span.start.line, c.span.start.column));
+    let mut counts = HashMap::<_, usize>::new();
+    for c in sites {
+        let prefix = format!("{}:{}:{}: ", c.file, c.span.start.line, c.span.start.column);
+        let description = c
+            .name
+            .strip_prefix(&prefix)
+            .context("missing cargo-mutants location")?;
+        let base = serde_json::to_string(&(
+            &c.package,
+            &c.file,
+            c.function.as_ref().map(|f| &f.function_name),
+            &c.genre,
+            description,
+            &c.replacement,
+        ))?;
+        let ordinal = counts.entry(base.clone()).or_default();
+        c.id = format!("{}-{ordinal}", blake3::hash(base.as_bytes()).to_hex());
+        *ordinal += 1;
+    }
+    Ok(())
 }
 
 fn command(filter: Option<&str>) -> Command {
@@ -85,7 +118,7 @@ pub fn list() -> Result<Vec<Candidate>> {
 
 fn list_filtered(filter: Option<&str>) -> Result<Vec<Candidate>> {
     let text = read(command(filter).args(["--list", "--json"]))?;
-    let candidates: Vec<Candidate> =
+    let mut candidates: Vec<Candidate> =
         serde_json::from_str(&text).context("reading cargo mutants --list --json")?;
     let mut seen = HashSet::new();
     for c in &candidates {
@@ -94,6 +127,9 @@ fn list_filtered(filter: Option<&str>) -> Result<Vec<Candidate>> {
             "ambiguous cargo-mutants name: {}",
             c.name
         );
+    }
+    if filter.is_none() {
+        identify(&mut candidates)?;
     }
     Ok(candidates)
 }
@@ -249,6 +285,33 @@ pub fn run(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn repeated_operators_are_numbered_inside_each_function_in_source_order() {
+        let operator = |function: &str, line: usize, column: usize| -> Candidate {
+            let position = json!({"line":line, "column":column});
+            let span = json!({"start":position,"end":position});
+            serde_json::from_value(json!({
+                "package":"demo", "file":"src/lib.rs",
+                "name":format!("src/lib.rs:{line}:{column}: replace + with - in {function}"),
+                "genre":"BinaryOperator", "replacement":"-", "span":span,
+                "function":{"function_name":function,"span":span}
+            }))
+            .unwrap()
+        };
+        let mut original = [operator("f", 1, 3), operator("f", 1, 8)];
+        let mut shifted = [
+            operator("g", 1, 5),
+            operator("f", 8, 1),
+            operator("f", 7, 11),
+        ];
+        identify(&mut original).unwrap();
+        identify(&mut shifted).unwrap();
+        assert_ne!(original[0].id, original[1].id);
+        assert_ne!(original[0].id, shifted[0].id);
+        assert_eq!(original[0].id, shifted[2].id);
+        assert_eq!(original[1].id, shifted[1].id);
+    }
 
     #[test]
     fn reject_unverified_verdicts() {

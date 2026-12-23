@@ -35,7 +35,7 @@ mutator (cli)      git invocation, fs, report output
 
 The [experimental Rust core](../crates/mutator-core/README.md) implements planning, coverage merging and unified diff selection. The npm CLI still uses TypeScript. The same fixtures exercise both implementations in CI.
 
-[cargo mutator](../crates/cargo-mutator/README.md) uses the Rust core to select changed functions or individual spans from the cargo-mutants inventory. It delegates execution to cargo-mutants and verifies the baseline and exact set of outcomes. The runner reports an aggregate workspace verdict, so reuse requires matching workspace inputs and an explicit cache key. Test edits trigger full selection. The adapter cannot attribute a kill to a polyproctor test unit.
+[cargo mutator](../crates/cargo-mutator/README.md) uses the Rust core to select changed functions or individual spans from the cargo-mutants inventory. Mutation IDs use a function-local occurrence number and survive line moves. Test edits select the full inventory before planning. With an explicit cache key and `--coverage`, the adapter profiles individual libtest cases and fingerprints the tests reaching each function, including the other bodies each case executes. The planner can reuse a workspace verdict when that evidence stays unchanged. The adapter verifies the baseline and exact set of outcomes from cargo-mutants. Per-test coverage cannot attribute a kill to a polyproctor test unit.
 
 ## instrument (inherited from stryker + improvements)
 
