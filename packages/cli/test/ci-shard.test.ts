@@ -110,11 +110,12 @@ export function pick(flag: boolean, v: number): number {
 }
 
 test.each([
-  ['only other shards mutate', []],
-  // Then `v * 2` is the only mutant of `pick`, and no test reaches it.
-  ['has no mutant', ['BlockStatement', 'ConditionalExpression', 'FnValue']],
-])('a cached shard re-runs a mutant when its tests also run changed code that %s', { timeout: 120_000 }, async (_, excludedMutators) => {
-  const { root, source } = flagProject({ flagTest: !excludedMutators.length });
+  ['only other shards mutate', [], true],
+  // Then `v * 2` is the only mutant of `pick`: no test reaches it, or only one that does not kill the mutant below.
+  ['has no mutant', ['BlockStatement', 'ConditionalExpression', 'FnValue'], false],
+  ['has no mutant, in a function where another test reaches one', ['BlockStatement', 'ConditionalExpression', 'FnValue'], true],
+])('a cached shard re-runs a mutant when its tests also run changed code that %s', { timeout: 120_000 }, async (_, excludedMutators, flagTest) => {
+  const { root, source } = flagProject({ flagTest });
   const base = { root, concurrency: 1, typecheck: false, excludedMutators } as const;
   const full = await runMutation({ ...base, snapshotPath: join(root, '.mutator/full.json') });
   const key = (original: string, replacement: string) => full.entries.find(({ mutant: m }) => m.original === original && m.replacement === replacement)!.mutant.key;
@@ -129,6 +130,12 @@ test.each([
   expect(await entry()).toMatchObject({ status: 'Survived', source: 'run' });
   source('v');
   expect(await entry()).toMatchObject({ status: 'Killed', source: 'run', killedBy: ['test/otherwise.test.ts#otherwise'] });
+  // The same when another job has collected the coverage after the edit.
+  source('0');
+  expect(await entry()).toMatchObject({ status: 'Survived', source: 'run' });
+  source('v');
+  await runMutation({ ...base, dryRunOnly: true });
+  expect(await entry()).toMatchObject({ status: 'Killed', source: 'run' });
 });
 
 test('shards start from the snapshot of a --dry-run-only run: no dry run, the same verdicts', { timeout: 120_000 }, async () => {

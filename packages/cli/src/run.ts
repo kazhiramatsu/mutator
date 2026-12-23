@@ -329,7 +329,7 @@ export async function runMutation(options: RunOptions): Promise<Report> {
     const planFrom = (snapshot: CliSnapshot | undefined) => {
       // Hash each test file with the helpers it imported last time: editing a helper re-collects the file.
       const testFiles = testFileHashes(root, testFileList, snapshot?.deps ?? {}, mutated, { reads: snapshot?.reads ?? {}, env: snapshot?.env ?? {} });
-      return { snapshot, testFiles, dryPlan: planDryRun({ root, previous: snapshot, valid: snapshot !== undefined, testFiles, sources, resolve: importResolver(files) }) };
+      return { snapshot, testFiles, dryPlan: planDryRun({ root, previous: snapshot, valid: snapshot !== undefined, testFiles, sources, resolve: importResolver(files), owns }) };
     };
     // Verdicts are judged by what changed since they were cached; coverage may come from a newer snapshot.
     const fromVerdicts = planFrom(reusable);

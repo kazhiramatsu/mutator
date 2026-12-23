@@ -258,13 +258,13 @@ async function exit(code: number): Promise<never> {
   process.exit(code);
 }
 
-/** `mutator accept <key>... --reason <text>`: records undetected mutants as accepted, with where they are. */
 /** Whether --only named a mutant that does not exist, after saying so. */
 function reportUnknownKeys({ unknownKeys }: Report): boolean {
   if (unknownKeys) console.error(`--only: no mutant with key ${unknownKeys.join(', ')}`);
   return unknownKeys !== undefined;
 }
 
+/** `mutator accept <key>... --reason <text>`: records undetected mutants as accepted, with where they are. */
 async function accept(argv: string[]): Promise<void> {
   const { keys, reason, values } = parseAcceptCli(argv);
   if (keys.length === 0 || !reason) throw new ConfigError('accept: give the mutant keys (from --reporter agent, or the `id`s in mutation.json) and --reason <text>');
