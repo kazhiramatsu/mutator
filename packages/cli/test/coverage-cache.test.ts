@@ -153,7 +153,7 @@ describe('testFileHashes with run-time inputs', () => {
   });
 
   test('listing every variable leaves out what differs between GitHub Actions jobs, unless a test read it by name', () => {
-    const job = (id: string) => ({ A: '1', CI: 'true', GITHUB_RUN_ID: id, GITHUB_ARTIFACTS: `/tmp/artifacts_${id}`, GITHUB_ARTIFACTS_LIST: `/tmp/artifacts_list_${id}`, GITHUB_ENV: `/tmp/set_env_${id}`, RUNNER_TRACKING_ID: id, ACTIONS_RUNTIME_TOKEN: id, INVOCATION_ID: id });
+    const job = (id: string) => ({ A: '1', CI: 'true', GITHUB_RUN_ID: id, GITHUB_ARTIFACTS: `/tmp/artifacts_${id}`, GITHUB_ARTIFACTS_LIST: `/tmp/artifacts_list_${id}`, GITHUB_ENV: `/tmp/set_env_${id}`, RUNNER_TRACKING_ID: id, ACTIONS_RUNTIME_TOKEN: id, INVOCATION_ID: id, HCA_CLOUD_PROVIDER: id === '1' ? 'azure' : 'aws', ...(id === '1' ? { SGX_AESM_ADDR: '1' } : {}) });
     const listed = { 'test/a.test.ts': ['*'] };
     expect(hashes({ env: listed, environment: job('2') })).toEqual(hashes({ env: listed, environment: job('1') }));
     // What a child process may branch on counts, although it differs between branches or events.

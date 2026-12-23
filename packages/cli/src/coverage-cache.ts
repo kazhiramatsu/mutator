@@ -223,6 +223,9 @@ const VOLATILE_ENV = new Set([
   'VITEST_POOL_ID', 'VITEST_WORKER_ID', 'VITEST_VM_POOL',
   // Set by systemd each time it starts a service, as which a CI runner may run.
   'INVOCATION_ID', 'JOURNAL_STREAM', 'SYSTEMD_EXEC_PID',
+  // Set by the CI runner host VM (GitHub's Hosted Compute Agent schedules jobs across Azure and AWS;
+  // Azure VMs also set SGX_AESM_ADDR while AWS VMs leave it unset).
+  'HCA_CLOUD_PROVIDER', 'SGX_AESM_ADDR',
 ]);
 /**
  * GitHub Actions: files that a step writes to, at another path in each step. The path tells a test nothing,
