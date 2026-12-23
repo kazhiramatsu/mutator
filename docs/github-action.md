@@ -90,7 +90,7 @@ To run the CLI in a `pull_request` workflow, add `@mizchi/mutator` as a project 
 
 ## Shard the workflow
 
-The `shard` input gives each job its own cache and report directory. Keep the options identical across shards and set `fail-fast: false` so every shard finishes and uploads its report. Replace the `jobs` block in the first example with the job below. See [how sharding affects scores and gates](cli.md#shard-a-run).
+The `shard` input gives each job its own cache and report directory. Keep the options identical across shards and set `fail-fast: false` so every shard finishes and uploads its report. The `report` job merges the shards into one score and one HTML report. Replace the `jobs` block in the first example with the jobs below. See [how sharding affects scores and gates](cli.md#shard-a-run). This needs a mutator version with `merge-reports` among the project's dependencies: all jobs run that one.
 
 ```yaml
 jobs:
@@ -113,12 +113,34 @@ jobs:
         with:
           shard: ${{ matrix.shard }}/4
           fail-on-survived: 'true'
-          args: --reporter text --reporter json
+          args: --reporter text --reporter json --reporter blob
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
           name: mutation-shard-${{ matrix.shard }}
           path: .mutator/report/shard-${{ matrix.shard }}-of-4/
+          include-hidden-files: true
+  report:
+    needs: mutation
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mutation-shard-*
+          path: .mutator/report
+      - run: npx mutator merge-reports --reporter text --reporter html --threshold-break 60
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: mutation-report
+          path: .mutator/report/index.html
           include-hidden-files: true
 ```
 

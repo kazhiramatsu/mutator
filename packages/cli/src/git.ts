@@ -1,1 +1,1 @@
-export { changedFiles, gitDiff, gitEnvironment, runGit } from '@mizchi/test-impact/git';
+export { changedFiles, gitDiff, gitEnvironment, mergeBase, runGit } from '@mizchi/test-impact/git';

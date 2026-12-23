@@ -33,7 +33,8 @@ export function changedFiles(root: string, since: string, { untracked = false } 
   return [...new Set([...tracked, ...others].filter(Boolean))];
 }
 
-function mergeBase(root: string, since: string): string {
+/** The commit that `since` stands for: its merge base with HEAD. */
+export function mergeBase(root: string, since: string): string {
   if (!since || since.startsWith('-')) throw new Error('Expected a Git revision');
   try {
     return runGit(root, ['merge-base', since, 'HEAD']).trim();

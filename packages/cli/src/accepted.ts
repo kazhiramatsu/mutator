@@ -94,7 +94,7 @@ export function applyAcceptance(entries: readonly ReportEntry[], accepted: Reado
   const out = entries.map((e) => {
     const reason = accepted.get(e.mutant.key);
     if (reason === undefined) return e;
-    if (isUndetected(e.status)) return { ...e, status: 'Ignored' as const, accepted: reason };
+    if (isUndetected(e.status)) return { ...e, status: 'Ignored' as const, accepted: reason, acceptedFrom: e.status };
     if (e.status === 'Killed' || e.status === 'Timeout' || e.status === 'RuntimeError') killed.push(e.mutant.key);
     if (e.status === 'CompileError') compileError.push(e.mutant.key);
     return e;

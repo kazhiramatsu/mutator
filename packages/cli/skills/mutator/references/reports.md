@@ -45,6 +45,7 @@ With `--kill-matrix`, `killMatrix.observations` includes every collected test. `
 
 ## Other commands
 
+- `mutator merge-reports [<dir>]`: one report, score and quality gate over all shards of a `--shard` run, from the `blob.json` files below `<dir>` (default `.mutator/report`) that `--reporter blob` writes. Takes the options and has the exit codes of a normal run; runs no test, and refuses a run with a missing shard.
 - `mutator accept <key>... --reason <text>`: record equivalent mutants in `mutator.accepted.json`. Later runs report them `Ignored` and list entries whose mutant is detected now or gone.
 - `mutator select-tests --since <ref> [--format files|json]`: from the last run's snapshot, without running anything, rank the test files a change (committed or not) can break: killers of mutants in the changed functions first. The list goes to stdout (the summary to stderr), so `npx vitest run $(npx mutator select-tests --since main)` runs them; an empty list (nothing affected) makes Vitest run everything, so check for it in scripts.
 - `--kill-matrix`: tests that detect nothing, tests whose kills another test subsumes, and tests with the same kill set. Treat them as candidates for review: a subsumed test can still pin a behaviour worth keeping.

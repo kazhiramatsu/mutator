@@ -23,6 +23,9 @@ export function shardName(shard: Shard): string {
   return `shard-${shard.index}-of-${shard.total}`;
 }
 
+/** Tells whether the shards of a run report each of its mutants once. */
+export const keysHash = (mutants: readonly { key: string }[]): string => hash(mutants.map((m) => m.key).sort().join('\0'));
+
 export function ownsMutant(key: string, shard: Shard): boolean {
   return Number.parseInt(hash(key), 36) % shard.total === shard.index - 1;
 }

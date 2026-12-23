@@ -18,7 +18,7 @@ export default defineConfig({
   arid: { callees: ['metrics.*'] },       // or false (= --no-arid)
   experimentalCallgraph: false,
   fullDryRun: false,
-  reporters: ['text', 'html'],            // text | json | html | agent | simplify
+  reporters: ['text', 'html'],            // text | json | html | agent | simplify | blob
   reportDir: '.mutator/report',
   thresholds: { high: 80, low: 60, break: 50 },
   failOnSurvived: false,
