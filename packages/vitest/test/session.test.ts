@@ -194,6 +194,45 @@ describe('edge cases', () => {
   });
 });
 
+describe('a run that outlasts its budget', { timeout: 60_000 }, () => {
+  let session: Session;
+  let dry: Awaited<ReturnType<Session['dryRun']>>;
+  beforeAll(async () => {
+    session = await createSession({ root: fileURLToPath(new URL('./fixtures/slow', import.meta.url)), include: (file) => file.includes('/slow/src/') });
+    dry = await session.dryRun();
+    expect(dry.failed).toEqual([]);
+  });
+  afterAll(async () => {
+    await session?.close();
+  });
+
+  const find = (original: string, replacement: string) => session.mutants().find((m) => m.original === original && m.replacement === replacement)!;
+  // Survives: no test reaches the last step. All eight steps take 3.2 s.
+  const survivor = () => find('step >= 8', 'step > 8').key;
+  const steps = Array.from({ length: 8 }, (_, i) => `test/steps.test.ts#step ${i + 1}`);
+
+  test('goes on while its tests still finish', async () => {
+    const stopped = await session.runMutant(survivor(), steps, { timeoutMs: 2000, stallMs: 10_000 });
+    expect(stopped).toMatchObject({ status: 'Timeout', timeoutCause: 'time' });
+    const extended = await session.runMutant(survivor(), steps, { timeoutMs: 2000, stallMs: 10_000, extension: { idleMs: 2000, maxMs: 30_000 } });
+    expect(extended).toMatchObject({ status: 'Survived', killedBy: [] });
+    expect(extended.durationMs).toBeGreaterThan(2000);
+  });
+
+  test('is stopped at the end of its extension, with a cause that needs no longer run', async () => {
+    const result = await session.runMutant(survivor(), steps, { timeoutMs: 1500, extension: { idleMs: 2000, maxMs: 2500 } });
+    expect(result).toMatchObject({ status: 'Timeout', timeoutCause: 'extensionTime' });
+    expect(result.durationMs).toBeGreaterThanOrEqual(2400);
+  });
+
+  test('is stopped at its budget when no test finished lately', async () => {
+    const spin = find('i--', 'i++').key;
+    const result = await session.runMutant(spin, ['test/steps.test.ts#countdown'], { timeoutMs: 4000, hitLimit: Number.MAX_SAFE_INTEGER, extension: { idleMs: 500, maxMs: 30_000 } });
+    expect(result).toMatchObject({ status: 'Timeout', timeoutCause: 'time' });
+    expect(result.durationMs).toBeLessThan(10_000);
+  });
+});
+
 describe('test files that fail to load under a mutant', () => {
   const loadRoot = fileURLToPath(new URL('./fixtures/load', import.meta.url));
   let session: Session;

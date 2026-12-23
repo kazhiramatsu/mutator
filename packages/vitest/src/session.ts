@@ -184,7 +184,7 @@ export async function createSession(options: SessionOptions): Promise<Session> {
       for (const [id, location] of index) locate(id, location);
     },
 
-    async runMutant(key, testIds, { timeoutMs, stallMs, isStatic = false, hitLimit = DEFAULT_HIT_LIMIT, earlyExit = sessionEarlyExit }) {
+    async runMutant(key, testIds, { timeoutMs, stallMs, extension, isStatic = false, hitLimit = DEFAULT_HIT_LIMIT, earlyExit = sessionEarlyExit }) {
       const byModule = new Map<string, { project: TestProject; moduleId: string; taskIds: string[] }>();
       for (const id of testIds) {
         const location = locations.get(id);
@@ -204,19 +204,19 @@ export async function createSession(options: SessionOptions): Promise<Session> {
       );
       const previousModules = new Map(specs.map((spec) => [spec.taskId, spec.testModule]));
       const started = performance.now();
-      const clock = new RunClock({ timeoutMs, stallMs, countLoading: isStatic, files: specs.length });
+      const clock = new RunClock({ timeoutMs, stallMs, extension, countLoading: isStatic, files: specs.length });
       const current = vitest;
       const currentWatch = watch;
       currentWatch.arm(earlyExit ? () => void current.cancelCurrentRun('test-failure') : () => {}, clock);
       const outcome = await Promise.race([run(key, hitLimit, specs, earlyExit), clock.expired]).finally(() => clock.stop());
       const { failed: observed, started: startedModules } = currentWatch.disarm();
       const durationMs = performance.now() - started;
-      if (outcome === 'timeout') {
+      if (typeof outcome === 'string') {
         // A worker may be stuck in a synchronous loop; start over with a fresh instance.
         await closeQuietly(vitest);
         ({ vitest, watch } = await start(options, registry));
         await vitest.globTestSpecifications();
-        return { status: 'Timeout', timeoutCause: 'time', killedBy: [], durationMs };
+        return { status: 'Timeout', timeoutCause: outcome, killedBy: [], durationMs };
       }
       return { ...classifyRun(report(outcome, options.root, previousModules, startedModules, testIds, observed, idOf, wholeFile && !isStatic)), durationMs };
     },

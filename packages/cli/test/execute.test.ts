@@ -1,4 +1,4 @@
-import { type MutantRunResult, type PlanEntry, type Session, emptyDryRun, instrument } from '@mizchi/mutator-core';
+import { type MutantRunResult, type PlanEntry, type RunMutantOptions, type Session, emptyDryRun, instrument } from '@mizchi/mutator-core';
 import { afterEach, expect, test, vi } from 'vitest';
 import { type ExecuteContext, executeJobs } from '../src/execute.ts';
 import * as runners from '../src/runner.ts';
@@ -98,4 +98,19 @@ test.each([
   } finally {
     create.mockRestore();
   }
+});
+
+// The job's budget is 60 s, and loading a file took 0.1 s.
+test.each([
+  { slowest: 2000, idleMs: 9300 },
+  { slowest: 20_000, idleMs: 60_000 },
+])('a run may be extended to the budget a retry would get, with a pause of at most $idleMs ms between its tests', async ({ slowest, idleMs }) => {
+  const calls: RunMutantOptions[] = [];
+  const work = execution(async (_key, _tests, options) => {
+    calls.push(options);
+    return { status: 'Survived', killedBy: [], durationMs: 1 };
+  });
+  work.ctx.merged.tests[0]!.durationMs = slowest;
+  await executeJobs(work.jobs, work.tally, work.ctx);
+  expect(calls).toEqual([expect.objectContaining({ timeoutMs: 60_000, extension: { idleMs, maxMs: 180_000 } })]);
 });

@@ -2,7 +2,7 @@
 import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { type Mutant, type SkippedCandidate, relativePath as relative } from '@mizchi/mutator-core';
-import { oneLine } from './report.ts';
+import { changeLine } from './report.ts';
 import type { RunOptions } from './run.ts';
 import { collectSources, resolveSetup } from './setup.ts';
 
@@ -21,7 +21,7 @@ export function formatSkipped(skipped: readonly SkippedCandidate[]): string {
   const lines = skipped.map((s) => {
     byRule.set(s.rule, (byRule.get(s.rule) ?? 0) + 1);
     const kind = `${s.category}${s.heuristic ? ', heuristic' : ''}`;
-    return `${s.file}:${s.location.start.line} ${s.mutator} ${oneLine(s.original)} -> ${oneLine(s.replacement)}  ${s.rule} (${kind})${s.by ? ` by ${s.by}` : ''}`;
+    return `${s.file}:${s.location.start.line} ${s.mutator} ${changeLine(s)}  ${s.rule} (${kind})${s.by ? ` by ${s.by}` : ''}`;
   });
   const counts = [...byRule].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([rule, n]) => `${rule} ${n}`);
   return `${[...lines, `skipped: ${skipped.length}${counts.length ? ` (${counts.join(', ')})` : ''}`].join('\n')}\n`;

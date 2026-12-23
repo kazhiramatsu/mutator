@@ -5,12 +5,12 @@ import type { Checkpoint } from './checkpoint.ts';
 import type { MutationProgress } from './progress.ts';
 import type { MergedDryRun } from './coverage-cache.ts';
 import { portablePaths } from './baseline.ts';
-import { oneLine } from './report.ts';
+import { changeLine } from './report.ts';
 import type { ReportEntry } from './run.ts';
 import { type Runner, type RunnerSessionOptions, createRunnerSession } from './runner.ts';
 import { runSharded, splitByFile } from './shard.ts';
 import { type Job, type Tally, failuresOf, resultOf } from './tally.ts';
-import { RetryCounts, type TimeoutRetries, runWithTimeoutRetry } from './timeout-retry.ts';
+import { RETRY_FACTOR, RetryCounts, type TimeoutRetries, runWithTimeoutRetry } from './timeout-retry.ts';
 import { type RunEstimate, estimateWork, formatDuration, remainingMs } from './estimate.ts';
 
 /** Runs longer than this (estimated from the dry run) are split by test file. */
@@ -112,7 +112,7 @@ export async function executeJobs(jobs: Job[], tally: Tally, ctx: ExecuteContext
         const { mutant } = job.entry;
         skippedCostMs += prediction.costs.get(mutant.key) ?? 0;
         if (interactive) update();
-        else log(`[${resumed + executed + decided}/${total}] ${status.padEnd(8)} ${relative(root, mutant.file)}:${mutant.location.start.line} ${oneLine(mutant.original)} -> ${oneLine(mutant.replacement)}`);
+        else log(`[${resumed + executed + decided}/${total}] ${status.padEnd(8)} ${relative(root, mutant.file)}:${mutant.location.start.line} ${changeLine(mutant)}`);
         return true;
       },
     } : {}),
@@ -122,6 +122,7 @@ export async function executeJobs(jobs: Job[], tally: Tally, ctx: ExecuteContext
       const options = {
         timeoutMs: entry.timeoutMs,
         stallMs: stallBudget(tests, testDurations),
+        extension: { idleMs: Math.min(entry.timeoutMs, idleBudget(tests, testDurations, ctx.fileOverheadMs)), maxMs: entry.timeoutMs * RETRY_FACTOR },
         isStatic: entry.isStatic,
         hitLimit: Math.max(10_000, (merged.hits.get(entry.mutant.key) ?? 0) * 100),
         ...(ctx.killMatrix ? { earlyExit: false } : {}),
@@ -143,7 +144,7 @@ export async function executeJobs(jobs: Job[], tally: Tally, ctx: ExecuteContext
       const settled: ReportEntry = { mutant, status: outcome.status, source: 'run', ...failuresOf(outcome, ctx.killMatrix), coveredBy: report[index]!.coveredBy, ...(outcome.reason ? { reason: outcome.reason } : {}) };
       tally.settle(index, settled, resultOf(settled, { durationMs: outcome.durationMs }));
       if (interactive) update();
-      else log(`[${resumed + executed + decided}/${total}] ${outcome.status.padEnd(8)} ${relative(root, mutant.file)}:${mutant.location.start.line} ${oneLine(mutant.original)} -> ${oneLine(mutant.replacement)}${large && executed < jobs.length ? ` (${eta()})` : ''}`);
+      else log(`[${resumed + executed + decided}/${total}] ${outcome.status.padEnd(8)} ${relative(root, mutant.file)}:${mutant.location.start.line} ${changeLine(mutant)}${large && executed < jobs.length ? ` (${eta()})` : ''}`);
     },
   }).finally(() => {
     clearInterval(heartbeat);
@@ -168,7 +169,20 @@ function defaultConcurrency(): number {
  * mutant stuck in a loop is cut here instead of after the sum of all its tests.
  */
 function stallBudget(tests: readonly string[], durations: ReadonlyMap<string, number>): number {
+  return Math.round(slowestOf(tests, durations) * 3) + 10_000;
+}
+
+/**
+ * A run past its total budget goes on while tests start or finish at least this often: 3x the
+ * slowest selected test and the average loading time of a test file, plus 3 s. Most loops have
+ * been stuck for longer by then and are stopped at the budget, as without an extension.
+ */
+function idleBudget(tests: readonly string[], durations: ReadonlyMap<string, number>, fileOverheadMs: number): number {
+  return Math.round((slowestOf(tests, durations) + fileOverheadMs) * 3) + 3_000;
+}
+
+function slowestOf(tests: readonly string[], durations: ReadonlyMap<string, number>): number {
   let slowest = 0;
   for (const t of tests) slowest = Math.max(slowest, durations.get(t) ?? 0);
-  return Math.round(slowest * 3) + 10_000;
+  return slowest;
 }

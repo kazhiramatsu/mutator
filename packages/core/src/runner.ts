@@ -65,6 +65,11 @@ export interface RunMutantOptions {
    * Runners that cannot observe progress ignore it.
    */
   stallMs?: number;
+  /**
+   * Past `timeoutMs`, a run goes on while a test started or finished within the last `idleMs`, up to
+   * `maxMs` in total: it is slow, not stuck. Runners that cannot observe progress ignore it.
+   */
+  extension?: { idleMs: number; maxMs: number };
   isStatic?: boolean;
   hitLimit?: number;
   /**
@@ -83,8 +88,9 @@ export interface MutantRunResult {
   /**
    * Why a run is a Timeout. `hitLimit`: instrumented code exceeded its hit limit, which proves
    * a loop. `time`: the wall-clock or stall budget ran out, which a slow (busy) machine can also cause.
+   * `extensionTime`: tests still started or finished when the run's `extension` ran out.
    */
-  timeoutCause?: 'hitLimit' | 'time';
+  timeoutCause?: 'hitLimit' | 'time' | 'extensionTime';
   /** Set on a RuntimeError: the error that decided it. */
   reason?: RunErrorReason;
 }
