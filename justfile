@@ -1,0 +1,11 @@
+# Rust checks are opt-in. The regular pnpm workflow needs no Rust toolchain.
+rust-check: rust-test rust-parity
+
+rust-test:
+    cargo fmt --all -- --check
+    cargo clippy --workspace --all-targets --locked -- -D warnings
+    cargo test --workspace --locked
+
+rust-parity:
+    cargo build --locked -p mutator-core --example planner
+    MUTATOR_RUST_CHECK=1 pnpm exec vitest run packages/core/test/plan.test.ts

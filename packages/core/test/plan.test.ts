@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { mergeCoverage, plan, toResult } from '../src/plan.ts';
+import { toResult } from '../src/plan.ts';
+import { mergeCoverage, plan } from './rust-parity.ts';
 import type {
   Mutant,
   MutantResult,
@@ -183,6 +184,13 @@ describe('plan timeout', () => {
 // ---- plan: ordering ---------------------------------------------------------
 
 describe('plan ordering', () => {
+  it('breaks duration ties by UTF-16 code unit, including non-BMP test IDs', () => {
+    const tests = [test('\uE000', 0.5), test('😀', 0.5)];
+    const e = only(plan(input({ mutants: [mutant('a')], tests })));
+    expect(runTests(e)).toEqual(['😀', '\uE000']);
+    expect(e).toMatchObject({ timeoutMs: 5002 });
+  });
+
   it('sorts by duration ascending, ties by id', () => {
     const e = only(
       plan(input({ mutants: [mutant('a')], tests: [test('c', 5), test('b', 5), test('a', 1), test('z', 50)] })),

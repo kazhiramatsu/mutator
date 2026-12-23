@@ -8,3 +8,24 @@ on:
 jobs:
   test:
     uses: ./.github/workflows/verify.yml
+
+  rust-planner:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+      - run: cargo build --locked -p mutator-core --example planner
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Compare Rust decisions with the TypeScript planner
+        run: pnpm exec vitest run packages/core/test/plan.test.ts
+        env:
+          MUTATOR_RUST_CHECK: '1'

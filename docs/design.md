@@ -33,7 +33,7 @@ Sources: `docs/research/` (stryker-js f2a49ff / cargo-mutants 9b09f6c / pitest 1
 mutator (cli)      git invocation, fs, report output
 ```
 
-Because instrument is a pure function, it can later be swapped for a Rust napi implementation (e.g. when oxc_semantic becomes necessary).
+The [experimental Rust core](../crates/mutator-core/README.md) implements planning and coverage merging. The CLI still uses TypeScript. The same fixtures exercise both planners in CI. Instrumentation remains a separate pure function that can later move to Rust.
 
 ## instrument (inherited from stryker + improvements)
 

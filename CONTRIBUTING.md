@@ -12,6 +12,10 @@ Run `pnpm run pack-smoke --install-browser` for changes to a runner or the publi
 
 In a pull request, describe the failing behavior and how you verified the fix. Use a Conventional Commit subject so the change appears in the release changelog.
 
+## Rust planner
+
+Work on the [experimental Rust core](crates/mutator-core/README.md) with the pinned Rust toolchain and Node.js 24+. Run `just rust-check` to check formatting, run Clippy and Rust tests, then compare decisions with the TypeScript planner. Run `just rust-parity` for the comparison alone. The standard pnpm tasks still work without Rust.
+
 ## Publish a patch release
 
 1. Set the same version in all eight `packages/*/package.json` files. Add `.github/releases/v<version>.md` with an upgrade example, cache migration details, and known limitations when relevant.
