@@ -126,7 +126,7 @@ export function testFileHashes(
     const reads = inputs.reads?.[rel] ?? [];
     if (reads.length) parts.push('\0reads', ...reads.flatMap((file) => [file, inputContent(root, file)]));
     const names = inputs.env?.[rel] ?? [];
-    if (names.length) parts.push('\0env', ...names.flatMap((name) => [name, name === '*' ? wholeEnvironment(environment) : envValue(environment[name])]));
+    if (names.length) parts.push('\0env', ...names.flatMap((name) => [name, name === '*' ? wholeEnvironment(environment) : envValue(COMMAND_FILES.has(name) && environment[name] !== undefined ? '' : environment[name])]));
     return [rel, hash(parts.join('\0'))];
   }));
 }
@@ -221,6 +221,23 @@ const VOLATILE_ENV = new Set([
   'npm_command', 'npm_lifecycle_event', 'npm_lifecycle_script', 'npm_execpath', 'npm_node_execpath', 'npm_config_user_agent', 'PNPM_SCRIPT_SRC_DIR',
   // Set by Vitest per worker (when mutator itself runs inside Vitest).
   'VITEST_POOL_ID', 'VITEST_WORKER_ID', 'VITEST_VM_POOL',
+  // Set by systemd each time it starts a service, as which a CI runner may run.
+  'INVOCATION_ID', 'JOURNAL_STREAM', 'SYSTEMD_EXEC_PID',
+]);
+/**
+ * GitHub Actions: files that a step writes to, at another path in each step. The path tells a test nothing,
+ * so only whether it is set counts, also where the test reads it by name (Vitest's reporter does).
+ */
+const COMMAND_FILES = new Set(['GITHUB_ENV', 'GITHUB_OUTPUT', 'GITHUB_PATH', 'GITHUB_STATE', 'GITHUB_STEP_SUMMARY']);
+/**
+ * GitHub Actions: what names the run, job, step or runner, and per-job files, tokens and URLs. Only
+ * whether they are set counts. What tests may branch on (GITHUB_REF, GITHUB_EVENT_NAME, RUNNER_OS, ...)
+ * keeps its value.
+ */
+const JOB_ENV = new Set([
+  'GITHUB_RUN_ID', 'GITHUB_RUN_NUMBER', 'GITHUB_RUN_ATTEMPT', 'GITHUB_JOB', 'GITHUB_ACTION', 'GITHUB_SHA', 'GITHUB_WORKFLOW_SHA', 'GITHUB_TOKEN',
+  ...COMMAND_FILES, 'RUNNER_NAME', 'RUNNER_TRACKING_ID',
+  'ACTIONS_RUNTIME_TOKEN', 'ACTIONS_RUNTIME_URL', 'ACTIONS_RESULTS_URL', 'ACTIONS_CACHE_URL', 'ACTIONS_ID_TOKEN_REQUEST_TOKEN', 'ACTIONS_ID_TOKEN_REQUEST_URL', 'ACTIONS_ORCHESTRATION_ID',
 ]);
 /**
  * Whole namespaces: a terminal emulator owns its prefix and sets per-window or per-pane names
@@ -232,7 +249,7 @@ function wholeEnvironment(environment: NodeJS.ProcessEnv): string {
   return Object.keys(environment)
     .filter((name) => !VOLATILE_ENV.has(name) && !VOLATILE_ENV_PREFIX.test(name))
     .sort()
-    .map((name) => `${name}=${environment[name]}`)
+    .map((name) => (JOB_ENV.has(name) ? name : `${name}=${environment[name]}`))
     .join('\0');
 }
 
@@ -293,7 +310,9 @@ export function planDryRun(input: {
   const recollect = (file: string, scopeId: string): boolean => {
     const results = resultsByScope.get(`${file}#${scopeId}`);
     const observed = previous.sourceCoverage?.[`${file}#${scopeId}`];
-    if (!results && !observed?.length) return false;
+    // A mutant of another shard that no test reached does not tell that no test runs the scope: the edit can be elsewhere in it.
+    const known = results?.some((r) => r.status !== 'Pending' || r.coveredBy.length > 0 || staticFilesByKey.has(r.key));
+    if (!known && !observed?.length) return false;
     for (const id of observed ?? []) {
       const module = previous.index[id]?.module;
       if (module) { files.add(module); affectedTests.add(id); }
@@ -374,7 +393,9 @@ export function planDryRun(input: {
 
 const sorted = (files: ReadonlySet<string>, testFiles: Readonly<Record<string, string>>) => [...files].filter((f) => f in testFiles).sort();
 
-export type MergedDryRun = Omit<DryRunResult, 'failed' | 'failures' | 'spawns' | 'reads' | 'env'> & {
+export type MergedDryRun = Omit<DryRunResult, 'failed' | 'failures' | 'infected' | 'spawns' | 'reads' | 'env'> & {
+  /** Weak mutation: mutant key -> covering tests seen not to infect it. */
+  notInfectedBy: Map<string, string[]>;
   spawns: Map<string, SpawnedCommand[]>;
   reads: Map<string, string[]>;
   env: Map<string, string[]>;
@@ -408,6 +429,18 @@ export function mergeDryRun(input: {
 
   const coverage = previous ? mergeCoverage(previous, dry.coverage, dropped, mutants) : new Map(dry.coverage);
   for (const [key, ids] of coverage) if (ids.length === 0) coverage.delete(key);
+
+  // Of a re-collected test this run says whether it infects a mutant; of the others the previous one.
+  const observed = new Set(dry.infected ? dry.tests.map((t) => t.id) : []);
+  const before = new Map(previous?.results.map((r) => [r.key, r.notInfectedBy]));
+  const notInfectedBy = new Map<string, string[]>();
+  for (const { key, weak } of mutants) {
+    if (!weak) continue;
+    const infecting = new Set(dry.infected?.get(key));
+    const known = new Set(before.get(key));
+    const ids = (coverage.get(key) ?? []).filter((t) => (observed.has(t) ? !infecting.has(t) : known.has(t)));
+    if (ids.length > 0) notInfectedBy.set(key, ids);
+  }
 
   const alive = new Set(mutants.map((m) => m.key));
   const staticByFile = new Map(dry.staticByFile);
@@ -445,5 +478,5 @@ export function mergeDryRun(input: {
     for (const id of previous?.sourceCoverageIncomplete ?? []) if (keptModule(previous?.index[id]?.module)) sourceCoverageIncomplete!.add(id);
     if (!dry.sourceCoverage) for (const test of dry.tests) sourceCoverageIncomplete!.add(test.id);
   }
-  return { tests, coverage, staticKeys, hits, index, staticByFile, deps, spawns, reads, env, ...(sourceCoverage ? { sourceCoverage, sourceCoverageIncomplete: sourceCoverageIncomplete! } : {}) };
+  return { tests, coverage, notInfectedBy, staticKeys, hits, index, staticByFile, deps, spawns, reads, env, ...(sourceCoverage ? { sourceCoverage, sourceCoverageIncomplete: sourceCoverageIncomplete! } : {}) };
 }

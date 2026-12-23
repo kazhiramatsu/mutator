@@ -1,5 +1,6 @@
 // Test changes select mutation work; regressions compare verdicts only for unchanged code.
 import { type Mutant, type MutantResult, type TestInfo, killingTests, testFileOf, relativePath as relative } from '@mizchi/mutator-core';
+import type { CliSnapshot } from './coverage-cache.ts';
 import type { ReportEntry } from './run.ts';
 import { isUndetected } from './status.ts';
 
@@ -103,8 +104,30 @@ export function reviewTestChanges(before: readonly TestInfo[], after: readonly T
 }
 
 /**
+ * What was detected before and has to be checked again, by the snapshots a run can compare with, best first:
+ * the first one's own record, then what the others know of mutants that those before them leave undecided
+ * (no test reached them, or none ran). Only what concerns the code as it is now counts.
+ */
+export function priorDetectionsOf(snapshots: readonly Pick<CliSnapshot, 'results' | 'testReview'>[], mutants: readonly Mutant[]): PriorDetection[] {
+  const scopes = new Map(mutants.map((m) => [m.key, m.scope.hash]));
+  const current = (r: { key: string; scopeHash: string }) => scopes.get(r.key) === r.scopeHash;
+  const decided = new Set<string>();
+  return snapshots.flatMap(({ results, testReview }, i) => {
+    const killed = results.filter((r) => r.status === 'Killed').map((r): PriorDetection => (
+      { key: r.key, previousKillers: [...killingTests(r)], ...(r.attribution?.files.length ? { previousFiles: r.attribution.files } : {}), scopeHash: r.scopeHash }));
+    const recorded = [...(testReview?.regressions ?? []), ...(testReview?.pendingRechecks ?? [])].filter(current);
+    // The first one's verdicts are compared as they are.
+    const added = [...recorded, ...(i > 0 ? killed.filter(current) : [])].filter((r) => !decided.has(r.key));
+    for (const r of results) if (r.status !== 'Pending' && r.status !== 'NoCoverage' && current(r)) decided.add(r.key);
+    for (const r of recorded) decided.add(r.key);
+    return added;
+  });
+}
+
+/**
  * A renamed or edited function is not evidence that a test became weaker. `replaced`: the previous
- * verdicts are not carried over, so what was detected is kept for every mutant this run leaves pending.
+ * verdicts are not carried over, or not decided by this run (--dry-run-only), so what was detected is kept
+ * for every mutant it leaves pending.
  */
 export function reviewDetections(previous: readonly MutantResult[], entries: readonly ReportEntry[], history: readonly PriorDetection[] = [], replaced = false) {
   const before = new Map(previous.map((r) => [r.key, r]));

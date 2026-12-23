@@ -50,6 +50,23 @@ describe('planDryRun', () => {
     expect(merged.sourceCoverageIncomplete).toEqual(new Set());
   });
 
+  test('merging keeps which tests do not infect a weak mutant, and takes it anew from re-collected tests', () => {
+    const weak = (key: string): Mutant => ({ ...mutant(key, 'f'), weak: true });
+    const result = (key: string, notInfectedBy: string[]) => ({
+      key, file: `${root}/src/a.ts`, scopeId: 'f', scopeHash: 'h', status: 'Survived' as const, killedBy: [],
+      coveredBy: ['test/a.spec.ts#t', 'test/b.spec.ts#t', 'test/c.spec.ts#t'], notInfectedBy,
+    });
+    const previous: CliSnapshot = { ...observedSnapshot(), results: [result('one', ['test/a.spec.ts#t', 'test/b.spec.ts#t']), result('two', ['test/c.spec.ts#t']), result('three', [])] };
+    const dry = emptyDryRun();
+    dry.tests = [{ id: 'test/a.spec.ts#t', fingerprint: 'new', durationMs: 1 }];
+    dry.coverage = new Map(['one', 'two', 'three', 'plain'].map((key) => [key, ['test/a.spec.ts#t']]));
+    // a.spec.ts infects `one` now, and does not infect the others; b and c were not re-collected.
+    dry.infected = new Map([['one', ['test/a.spec.ts#t']]]);
+    const testFiles = { 'test/a.spec.ts': 'new', 'test/b.spec.ts': 'h', 'test/c.spec.ts': 'h' };
+    const merged = mergeDryRun({ root, previous, dry, dryFiles: new Set(['test/a.spec.ts']), testFiles, mutants: [weak('one'), weak('two'), weak('three'), mutant('plain', 'f')] });
+    expect(merged.notInfectedBy).toEqual(new Map([['one', ['test/b.spec.ts#t']], ['two', ['test/c.spec.ts#t', 'test/a.spec.ts#t']], ['three', ['test/a.spec.ts#t']]]));
+  });
+
   test('a new source file has no historical dependencies and conservatively re-collects all E2Es', () => {
     const previous = observedSnapshot();
     const m = { ...mutant('new', 'newFunction'), file: `${root}/src/new.ts` };
@@ -133,6 +150,22 @@ describe('testFileHashes with run-time inputs', () => {
     expect(hashes({ env, environment: { A: '1', PWD: '/y', SHLVL: '2', OLDPWD: '/z' } })).toEqual(base);
     expect(hashes({ env, environment: { A: '2', PWD: '/x', SHLVL: '1' } })['test/a.test.ts']).not.toBe(base['test/a.test.ts']);
     expect(hashes({ env, environment: { A: '1', B: '', PWD: '/x' } })['test/a.test.ts']).not.toBe(base['test/a.test.ts']);
+  });
+
+  test('listing every variable leaves out what differs between GitHub Actions jobs, unless a test read it by name', () => {
+    const job = (id: string) => ({ A: '1', CI: 'true', GITHUB_RUN_ID: id, GITHUB_ENV: `/tmp/set_env_${id}`, RUNNER_TRACKING_ID: id, ACTIONS_RUNTIME_TOKEN: id, INVOCATION_ID: id });
+    const listed = { 'test/a.test.ts': ['*'] };
+    expect(hashes({ env: listed, environment: job('2') })).toEqual(hashes({ env: listed, environment: job('1') }));
+    // What a child process may branch on counts, although it differs between branches or events.
+    for (const other of [{ GITHUB_REF: 'refs/heads/b' }, { GITHUB_EVENT_NAME: 'push' }, { RUNNER_OS: 'macOS' }, { GITHUB_CUSTOM: '1' }, { GITHUB_SHA: 'abc' }]) {
+      expect(hashes({ env: listed, environment: { ...job('1'), ...other } })).not.toEqual(hashes({ env: listed, environment: job('1') }));
+    }
+    // A file to write to is at another path in each step.
+    const written = { 'test/a.test.ts': ['GITHUB_ENV'] };
+    expect(hashes({ env: written, environment: job('2') })).toEqual(hashes({ env: written, environment: job('1') }));
+    expect(hashes({ env: written, environment: {} })).not.toEqual(hashes({ env: written, environment: job('1') }));
+    const named = { 'test/a.test.ts': ['*', 'GITHUB_RUN_ID'] };
+    expect(hashes({ env: named, environment: job('2') })['test/a.test.ts']).not.toBe(hashes({ env: named, environment: job('1') })['test/a.test.ts']);
   });
 
   test('a recursive directory read is keyed on every descendant, a plain one on its entries only', () => {

@@ -246,6 +246,8 @@ export interface MutantResult {
    * that fails, not only the first. Dropped once a covering test changes.
    */
   matrix?: true;
+  /** Weak mutation: covering tests seen to reach the mutant only with values it does not change. They cannot kill it. */
+  notInfectedBy?: string[];
 }
 
 export type ResultReason = 'notInfected' | `equivalent: ${string}` | `type error: ${string}` | RunErrorReason;

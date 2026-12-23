@@ -22,7 +22,8 @@ import { namedTsconfig } from './typecheck.ts';
 // could include another file's mutant; 0.0.19: Vitest snapshots could omit root,
 // imported and Wrangler configuration; 0.0.20: load errors and whole-file failures
 // could masquerade as killing tests; 0.0.21: a long Vitest run of
-// synchronous tests could look stuck and count as a Timeout), so old snapshots are not reused.
+// synchronous tests could look stuck and count as a Timeout, and a shard's snapshot lacked
+// the tests of the other shards' mutants), so old snapshots are not reused.
 export const SNAPSHOT_VERSION = '0.0.21';
 
 /** The old snapshot can identify removed detectors even though its verdicts must be measured again.
@@ -166,7 +167,11 @@ export function buildSnapshot(
   const aliveScopes = merged.sourceCoverage ? new Set(Object.entries(scopes).flatMap(([file, entries]) => Object.keys(entries).map((id) => `${file}#${id}`))) : undefined;
   return {
     ...core,
-    results: core.results.filter((result) => !run.typecheckTimedOut.has(result.key)),
+    results: core.results.filter((result) => !run.typecheckTimedOut.has(result.key)).map((result) => {
+      const { notInfectedBy: _previous, ...rest } = result;
+      const notInfectedBy = merged.notInfectedBy.get(result.key);
+      return notInfectedBy ? { ...rest, notInfectedBy } : rest;
+    }),
     envFiles: run.envFiles,
     testFiles: run.testFiles,
     deps: Object.fromEntries(merged.deps),

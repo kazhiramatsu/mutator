@@ -2,7 +2,9 @@ import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { ownsMutant } from '../src/ci-shard.ts';
 import { type Report, runMutation } from '../src/run.ts';
+import { snapshotFiles } from '../src/snapshot-store.ts';
 import { readSnapshot } from '../src/snapshot.ts';
 import { fixtureGit } from './fixture-git.ts';
 
@@ -344,6 +346,54 @@ describe('--since runs the diff only', { timeout: 60_000 }, () => {
       const done = resumed.entries.filter(e => e.focus === 'recheck' && e.status !== 'Pending').map(e => e.mutant.key);
       expect(done).toEqual(expect.arrayContaining(deferred));
       expect(resumed.regressions?.some(r => deferred.includes(r.key) && r.previousKillers.includes('test/a.test.ts#isPositive'))).toBe(true);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test('a --dry-run-only run keeps what a removed detector killed for the run that decides it', async () => {
+    const { root, first } = await setup('since-dry-run-only');
+    try {
+      const removed = 'test/a.test.ts#isPositive';
+      const orphaned = first.entries.filter((e) => e.status === 'Killed' && e.killedBy.length > 0 && e.killedBy.every((t) => t === removed)).map((e) => e.mutant.key).sort();
+      expect(orphaned.length).toBeGreaterThan(0);
+      edit(root, 'test/a.test.ts', "test('isPositive', () => {\n  expect(isPositive(1)).toBe(true);\n  expect(isPositive(NEGATIVE)).toBe(false);\n});\n", '');
+      const options = { root, concurrency: 1, weakMutation: false };
+      // Twice: a later one must not drop what the first one kept.
+      for (let i = 0; i < 2; i++) expect((await runMutation({ ...options, dryRunOnly: true })).regressions).toEqual([]);
+      const parts = [];
+      for (const index of [1, 2]) parts.push(await runMutation({ ...options, since: 'HEAD', shard: { index, total: 2 } }));
+      const whole = await runMutation({ ...options, since: 'HEAD' });
+      const rechecked = (reports: { entries: { focus?: string; mutant: { key: string } }[] }[]) => reports.flatMap((r) => r.entries).filter((e) => e.focus === 'recheck').map((e) => e.mutant.key).sort();
+      expect(rechecked(parts)).toEqual(orphaned);
+      expect(rechecked([whole])).toEqual(orphaned);
+      expect(whole.regressions?.length).toBeGreaterThan(0);
+      expect(whole.regressions?.every((r) => r.previousKillers.includes(removed))).toBe(true);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test.each(['shared', 'own'])('a shard rechecks what only its %s snapshot records as detected', async (holder) => {
+    const { root, first } = await setup(`since-history-${holder}`);
+    try {
+      const removed = 'test/a.test.ts#isPositive';
+      const shard = { index: 1, total: 2 };
+      const orphaned = first.entries.filter((e) => ownsMutant(e.mutant.key, shard) && e.status === 'Killed' && e.killedBy.length > 0 && e.killedBy.every((t) => t === removed)).map((e) => e.mutant.key).sort();
+      expect(orphaned.length).toBeGreaterThan(0);
+      const options = { root, concurrency: 1, weakMutation: false };
+      if (holder === 'shared') {
+        rmSync(join(root, '.mutator'), { recursive: true });
+        expect((await runMutation({ ...options, since: 'HEAD', shard })).executed).toBe(0);
+        await runMutation(options);
+      } else {
+        // The shard ran before the upgrade, the job that collects for all of them did not.
+        rmSync(join(root, '.mutator'), { recursive: true });
+        await runMutation({ ...options, shard });
+        const path = snapshotFiles(root, { ...options, shard }, '')[0]!;
+        writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), toolVersion: '0.0.20' }));
+      }
+      edit(root, 'test/a.test.ts', "test('isPositive', () => {\n  expect(isPositive(1)).toBe(true);\n  expect(isPositive(NEGATIVE)).toBe(false);\n});\n", '');
+      await runMutation({ ...options, dryRunOnly: true });
+      const report = await runMutation({ ...options, since: 'HEAD', shard });
+      expect(report.entries.filter((e) => e.focus === 'recheck').map((e) => e.mutant.key).sort()).toEqual(orphaned);
+      expect(report.regressions?.length).toBeGreaterThan(0);
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 

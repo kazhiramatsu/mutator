@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
@@ -89,6 +89,24 @@ test('--only with a key no mutant has exits 1', () => {
     const { status, stderr } = run('--root', root, '--only', 'nosuchkey');
     expect(status, stderr).toBe(1);
     expect(stderr).toContain('--only: no mutant with key nosuchkey');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 60_000);
+
+test('--dry-run-only runs no mutant, writes no report and applies no gate, but refuses an unknown key', () => {
+  const root = join(import.meta.dirname, '../../../.tmp', `cli-dry-run-only-${process.pid}`);
+  cpSync(join(import.meta.dirname, '../../vitest/test/fixtures/basic'), root, { recursive: true });
+  try {
+    const { status, stdout, stderr } = run('--root', root, '--dry-run-only', '--no-typecheck', '--fail-on-survived', '--threshold-break', '100', '--reporter', 'text', '--reporter', 'json');
+    expect(status, stderr).toBe(0);
+    expect(stdout).toBe('');
+    expect(stderr).toContain('left to later runs (--dry-run-only)');
+    expect(existsSync(join(root, '.mutator/report'))).toBe(false);
+    expect(existsSync(join(root, '.mutator/scopes/snapshot.json'))).toBe(true);
+    const unknown = run('--root', root, '--dry-run-only', '--no-typecheck', '--only', 'nosuchkey');
+    expect(unknown.stderr).toContain('--only: no mutant with key nosuchkey');
+    expect(unknown.status).toBe(1);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

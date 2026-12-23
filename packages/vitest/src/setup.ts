@@ -172,28 +172,29 @@ const LOADER_VARIABLES = new Set(['WATCH_REPORT_DEPENDENCIES', 'NODE_V8_COVERAGE
 /**
  * Put a proxy in front of `process.env` that records the names read. Listing the
  * variables (spreading, `Object.keys`, passing them to a child process) records `*`;
- * the per-name lookups of that same listing are not recorded on top.
+ * the lookups of that same listing are not recorded on top: one descriptor and one value per name.
  */
 function trackEnvironment(): void {
   const env = process.env as NodeJS.ProcessEnv & { [ENV_PROXY]?: true };
   if (env[ENV_PROXY]) return;
-  let listing = false;
-  const record = (name: string | symbol) => {
-    if (typeof name !== 'string' || listing || LOADER_VARIABLES.has(name)) return;
+  /** Names whose lookup still belongs to the listing. */
+  const listed = { descriptor: new Set<string | symbol>(), value: new Set<string | symbol>() };
+  const record = (name: string | symbol, lookup: keyof typeof listed) => {
+    if (listed[lookup].delete(name) || typeof name !== 'string' || LOADER_VARIABLES.has(name)) return;
     currentState()?.env.add(name);
   };
   process.env = new Proxy(env, {
     get(target, name) {
       if (name === ENV_PROXY) return true;
-      record(name);
+      record(name, 'value');
       return Reflect.get(target, name);
     },
     has(target, name) {
-      record(name);
+      record(name, 'value');
       return Reflect.has(target, name);
     },
     getOwnPropertyDescriptor(target, name) {
-      record(name);
+      record(name, 'descriptor');
       return Reflect.getOwnPropertyDescriptor(target, name);
     },
     // Writes go to the real object with itself as the receiver. The default [[Set]] would
@@ -206,15 +207,16 @@ function trackEnvironment(): void {
       return Reflect.defineProperty(target, name, descriptor);
     },
     ownKeys(target) {
+      const names = Reflect.ownKeys(target);
       const state = currentState();
       if (state) {
         state.env.add('*');
-        listing = true;
+        for (const lookup of Object.values(listed)) for (const name of names) lookup.add(name);
         queueMicrotask(() => {
-          listing = false;
+          for (const lookup of Object.values(listed)) lookup.clear();
         });
       }
-      return Reflect.ownKeys(target);
+      return names;
     },
   });
 }

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { instrument, toResult } from '@mizchi/mutator-core';
-import { changedTestIds, reviewDetections, testChangeSelection } from '../src/test-impact.ts';
+import { changedTestIds, priorDetectionsOf, reviewDetections, testChangeSelection } from '../src/test-impact.ts';
 import type { ReportEntry } from '../src/run.ts';
 import { sinceFocus } from '../src/since.ts';
 import { legacyComparison } from '../src/reuse.ts';
@@ -66,6 +66,20 @@ describe('test change impact', () => {
     const history = regressions.map(r => ({ ...r, scopeHash: mutant.scope.hash }));
     expect(detectionRegressions([], [entry], history)).toEqual(regressions);
     expect(sinceFocus(new Set(), [], [{ id: file }], history).get(mutant.key)).toBe('recheck');
+  });
+
+  test('an older snapshot adds detections that no newer one has decided, of the code as it is', () => {
+    const detection = { key: mutant.key, previousKillers: ['test/a.ts#old'], scopeHash: mutant.scope.hash };
+    const undecided = (status: 'Pending' | 'NoCoverage' | 'Survived') => ({ results: [toResult(mutant, status, [], [])] });
+    const killed = { results: [before] };
+    expect(priorDetectionsOf([undecided('Pending'), killed], mutants)).toEqual([detection]);
+    expect(priorDetectionsOf([undecided('NoCoverage'), killed], mutants)).toEqual([detection]);
+    expect(priorDetectionsOf([undecided('Survived'), killed], mutants)).toEqual([]);
+    // The first one's kills are compared as they are.
+    expect(priorDetectionsOf([killed, killed], mutants)).toEqual([]);
+    const changed = { results: [{ ...before, scopeHash: 'changed' }] };
+    expect(priorDetectionsOf([undecided('Pending'), changed], mutants)).toEqual([]);
+    expect(priorDetectionsOf([changed, killed], mutants)).toEqual([detection]);
   });
 
   test('pending results and changed functions do not establish a detection regression', () => {
