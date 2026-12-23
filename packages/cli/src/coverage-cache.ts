@@ -228,7 +228,7 @@ const VOLATILE_ENV = new Set([
  * GitHub Actions: files that a step writes to, at another path in each step. The path tells a test nothing,
  * so only whether it is set counts, also where the test reads it by name (Vitest's reporter does).
  */
-const COMMAND_FILES = new Set(['GITHUB_ENV', 'GITHUB_OUTPUT', 'GITHUB_PATH', 'GITHUB_STATE', 'GITHUB_STEP_SUMMARY']);
+const COMMAND_FILES = new Set(['GITHUB_ARTIFACTS', 'GITHUB_ENV', 'GITHUB_OUTPUT', 'GITHUB_PATH', 'GITHUB_STATE', 'GITHUB_STEP_SUMMARY']);
 /**
  * GitHub Actions: what names the run, job, step or runner, and per-job files, tokens and URLs. Only
  * whether they are set counts. What tests may branch on (GITHUB_REF, GITHUB_EVENT_NAME, RUNNER_OS, ...)
@@ -236,7 +236,7 @@ const COMMAND_FILES = new Set(['GITHUB_ENV', 'GITHUB_OUTPUT', 'GITHUB_PATH', 'GI
  */
 const JOB_ENV = new Set([
   'GITHUB_RUN_ID', 'GITHUB_RUN_NUMBER', 'GITHUB_RUN_ATTEMPT', 'GITHUB_JOB', 'GITHUB_ACTION', 'GITHUB_SHA', 'GITHUB_WORKFLOW_SHA', 'GITHUB_TOKEN',
-  ...COMMAND_FILES, 'RUNNER_NAME', 'RUNNER_TRACKING_ID',
+  ...COMMAND_FILES, 'GITHUB_ARTIFACTS_LIST', 'RUNNER_NAME', 'RUNNER_TRACKING_ID',
   'ACTIONS_RUNTIME_TOKEN', 'ACTIONS_RUNTIME_URL', 'ACTIONS_RESULTS_URL', 'ACTIONS_CACHE_URL', 'ACTIONS_ID_TOKEN_REQUEST_TOKEN', 'ACTIONS_ID_TOKEN_REQUEST_URL', 'ACTIONS_ORCHESTRATION_ID',
 ]);
 /**
