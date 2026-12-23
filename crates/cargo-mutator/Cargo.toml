@@ -1,0 +1,23 @@
+[package]
+name = "cargo-mutator"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+anyhow = "1"
+blake3 = "1"
+clap = { version = "4", features = ["derive"] }
+mutator-core = { path = "../mutator-core" }
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+
+[features]
+e2e = []
+
+[[test]]
+name = "cargo"
+required-features = ["e2e"]

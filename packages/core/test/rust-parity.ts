@@ -4,6 +4,7 @@ import { deepStrictEqual, ok } from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import * as ts from '../src/plan.ts';
+import * as diff from '../src/diff.ts';
 import type { PlanEntry, PlanInput } from '../src/types.ts';
 
 const enabled = process.env.MUTATOR_RUST_CHECK === '1';
@@ -52,3 +53,25 @@ export const mergeCoverage: typeof ts.mergeCoverage = enabled ? (previous, recol
   deepStrictEqual(rows, [...ts.mergeCoverage(previous, recollected, recollectedTests, mutants)]);
   return new Map(rows);
 } : ts.mergeCoverage;
+
+function compare<T>(request: unknown, expected: T): T {
+  const actual = rust(request);
+  deepStrictEqual(actual, expected);
+  return actual as T;
+}
+
+export const parseUnifiedDiff: typeof diff.parseUnifiedDiff = enabled
+  ? (text) => compare({ op: 'parse', text }, diff.parseUnifiedDiff(text))
+  : diff.parseUnifiedDiff;
+export const changedLines: typeof diff.changedLines = enabled
+  ? (file) => compare({ op: 'lines', file }, diff.changedLines(file))
+  : diff.changedLines;
+export const lineRanges: typeof diff.lineRanges = enabled
+  ? (source, lines) => compare({ op: 'ranges', source, lines }, diff.lineRanges(source, lines))
+  : diff.lineRanges;
+export const selectMutants: typeof diff.selectMutants = enabled ? (mutants, changed, mode) => {
+  const indices = rust({ op: 'select', mutants, changed, mode }) as number[];
+  const actual = indices.map((i) => mutants[i]!);
+  deepStrictEqual(actual, diff.selectMutants(mutants, changed, mode));
+  return actual;
+} : diff.selectMutants;

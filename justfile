@@ -3,9 +3,13 @@ rust-check: rust-test rust-parity
 
 rust-test:
     cargo fmt --all -- --check
-    cargo clippy --workspace --all-targets --locked -- -D warnings
+    cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
     cargo test --workspace --locked
 
 rust-parity:
     cargo build --locked -p mutator-core --example planner
-    MUTATOR_RUST_CHECK=1 pnpm exec vitest run packages/core/test/plan.test.ts
+    MUTATOR_RUST_CHECK=1 pnpm exec vitest run packages/core/test/plan.test.ts packages/core/test/diff.test.ts
+
+# Requires cargo-mutants in PATH.
+cargo-e2e:
+    cargo test -p cargo-mutator --locked --features e2e --test cargo

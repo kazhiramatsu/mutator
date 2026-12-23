@@ -4,6 +4,26 @@ An experimental Rust implementation of the incremental planner in `packages/core
 It takes the runner's test inventory, mutant identities and coverage as data. The caller supplies
 source analysis, instrumentation, test execution and snapshot storage.
 
+## Select changed code
+
+The `diff` module parses unified diffs and matches changed lines against a mutation
+span or its enclosing function. The [cargo mutator](../cargo-mutator/README.md) adapter
+uses half-open line ranges. For JavaScript offsets, use `line_ranges` to convert
+one-based lines to UTF-16 offsets. The parser accepts incomplete hunks for inspection.
+Validate counts and new-side contents before executing an external patch.
+
+```rust
+use mutator_core::diff::{Range, SelectMode, changed_lines, line_ranges, parse_unified_diff, selected};
+
+let patch = "--- a/f.ts\n+++ b/f.ts\n@@ -1 +1 @@\n-old\n+new\n";
+let file = &parse_unified_diff(patch)[0];
+let edits = line_ranges("new\nbody", &changed_lines(file));
+let node = Range { start: 4, end: 8 };
+let scope = Range { start: 0, end: 8 };
+assert!(selected(SelectMode::Scope, node, scope, &edits));
+assert!(!selected(SelectMode::Node, node, scope, &edits));
+```
+
 ## Plan a run
 
 The following example uses JSON to construct a typed input. The planner itself runs in memory.

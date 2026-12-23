@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: cargo fmt --all -- --check
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - run: cargo test --workspace --locked
       - run: cargo build --locked -p mutator-core --example planner
       - uses: pnpm/action-setup@v4
@@ -26,6 +26,15 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Compare Rust decisions with the TypeScript planner
-        run: pnpm exec vitest run packages/core/test/plan.test.ts
+        run: pnpm exec vitest run packages/core/test/plan.test.ts packages/core/test/diff.test.ts
         env:
           MUTATOR_RUST_CHECK: '1'
+      - uses: actions/cache@v4
+        id: cargo-mutants
+        with:
+          path: ~/.cargo/bin/cargo-mutants
+          key: cargo-mutants-27.1.0-${{ runner.os }}-${{ runner.arch }}
+      - if: steps.cargo-mutants.outputs.cache-hit != 'true'
+        run: cargo install cargo-mutants --locked --debug --version 27.1.0
+      - name: Compare and run Rust mutants in a temporary workspace
+        run: cargo test -p cargo-mutator --locked --features e2e --test cargo

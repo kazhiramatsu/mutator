@@ -14,7 +14,9 @@ In a pull request, describe the failing behavior and how you verified the fix. U
 
 ## Rust planner
 
-Work on the [experimental Rust core](crates/mutator-core/README.md) with the pinned Rust toolchain and Node.js 24+. Run `just rust-check` to check formatting, run Clippy and Rust tests, then compare decisions with the TypeScript planner. Run `just rust-parity` for the comparison alone. The standard pnpm tasks still work without Rust.
+Work on the [experimental Rust core](crates/mutator-core/README.md) with the pinned Rust toolchain and Node.js 24+. Run `just rust-check` to check formatting, run Clippy and Rust tests, then compare planning and diff selection with TypeScript. Run `just rust-parity` for the comparison alone. The standard pnpm tasks still work without Rust.
+
+For [cargo mutator](crates/cargo-mutator/README.md), install cargo-mutants 27.1.0 and run `just cargo-e2e`. It compares the selected names against `cargo mutants --in-diff` and exercises mutation testing, result reuse and failure exits in a temporary Git workspace.
 
 ## Publish a patch release
 

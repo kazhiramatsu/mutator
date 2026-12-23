@@ -1,0 +1,196 @@
+//! Real cargo-mutants integration. Run with `just cargo-e2e`.
+use serde_json::Value;
+use std::fs;
+use std::path::Path;
+use std::process::{Command, Output};
+
+fn command(root: &Path, bin: &str, args: &[&str], expected: i32) -> Output {
+    let output = Command::new(bin)
+        .args(args)
+        .current_dir(root)
+        .env("CARGO_NET_OFFLINE", "true")
+        .env_remove("CARGO_TARGET_DIR")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(expected), "{args:?}: {output:?}");
+    output
+}
+
+fn run(root: &Path, args: &[&str], expected: i32) -> Value {
+    let mut cli = vec!["mutator", "--json", "--cache-key", "fixture", "-j", "2"];
+    cli.extend_from_slice(args);
+    let out = command(root, env!("CARGO_BIN_EXE_cargo-mutator"), &cli, expected);
+    serde_json::from_slice(&out.stdout).expect("one JSON report on stdout")
+}
+
+#[test]
+fn usage_error_is_distinct_from_missed_mutants() {
+    command(
+        Path::new("."),
+        env!("CARGO_BIN_EXE_cargo-mutator"),
+        &["mutator", "--all", "--since", "HEAD"],
+        1,
+    );
+}
+
+#[test]
+fn changed_function_and_project_cache() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let git = |args: &[&str]| command(root, "git", args, 0);
+    git(&["init", "-q"]);
+    fs::create_dir_all(root.join("demo [1]/src")).unwrap();
+    fs::create_dir_all(root.join("demo [1]/tests")).unwrap();
+    fs::write(root.join(".gitignore"), "/target/\n").unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"demo [[]1[]]\"]\nresolver = \"3\"\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("demo [1]/Cargo.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .unwrap();
+    let source = root.join("demo [1]/src/lib.rs");
+    let tests = root.join("demo [1]/tests/check.rs");
+    // A replacement also covers the following line. Keep the body one line further away.
+    let before = "pub fn plus(x: i32) -> i32 {\n\n    let y = x;\n    y + 1\n}\n\npub fn sub(x: i32) -> i32 {\n    x - 1\n}\n";
+    fs::write(&source, before).unwrap();
+    fs::write(
+        &tests,
+        "#[test] fn add() { assert_eq!(demo::plus(2), 3); }\n",
+    )
+    .unwrap();
+    command(root, "cargo", &["generate-lockfile"], 0);
+    git(&["add", "."]);
+    let commit = |message: &str| {
+        git(&[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "--no-gpg-sign",
+            "-qam",
+            message,
+        ])
+    };
+    commit("base");
+    let empty = run(root, &["--list"], 0);
+    assert_eq!(empty["selected"], 0);
+    fs::write(&source, before.replace("pub fn plus", "pub const fn plus")).unwrap();
+    let signature = run(root, &["--list", "--scope", "function"], 0);
+    assert_eq!(signature["selected"], 5);
+    assert_eq!(run(root, &["--list", "--scope", "node"], 0)["selected"], 0);
+
+    fs::write(&source, before.replace("y + 1", "1 + y")).unwrap();
+    let patch = git(&[
+        "diff",
+        "--no-ext-diff",
+        "--no-color",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        "HEAD",
+    ])
+    .stdout;
+    fs::write(root.join("edit.patch"), patch).unwrap();
+    let native = command(
+        root,
+        "cargo",
+        &[
+            "mutants",
+            "--workspace",
+            "--list",
+            "--json",
+            "--in-diff",
+            "edit.patch",
+        ],
+        0,
+    );
+    let native: Vec<Value> = serde_json::from_slice(&native.stdout).unwrap();
+    let node = run(root, &["--list", "--scope", "node"], 0);
+    let names = |rows: &[Value]| {
+        rows.iter()
+            .map(|m| m["name"].as_str().unwrap().to_owned())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!(names(node["mutants"].as_array().unwrap()), names(&native));
+    let cold = run(root, &["--since", "HEAD"], 0);
+    let count = cold["selected"].as_u64().unwrap();
+    assert_eq!(count, 5);
+    assert_eq!(cold["total"], 10);
+    assert_eq!(cold["run"], count);
+    assert!(
+        cold["mutants"].as_array().unwrap().iter().all(|m| m["name"]
+            .as_str()
+            .unwrap()
+            .contains("plus")
+            && m["outcome"] == "CaughtMutant")
+    );
+    let warm = run(root, &["--diff", "edit.patch"], 0);
+    assert_eq!(warm["reused"], count);
+    assert_eq!(warm["run"], 0);
+    for flags in [
+        &["--list", "--json"][..],
+        &["--list", "--json", "--cache-key", "changed"],
+    ] {
+        let out = command(root, env!("CARGO_BIN_EXE_cargo-mutator"), flags, 0);
+        let fresh: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(fresh["run"], 5);
+        assert_eq!(fresh["reused"], 0);
+    }
+    let complete = run(root, &["--all"], 2);
+    assert_eq!(complete["reused"], count);
+    assert!(complete["missed"].as_u64().unwrap() > 0);
+    let repeat = run(root, &["--all"], 2);
+    assert_eq!(repeat["run"], 0);
+    assert_eq!(repeat["missed"], complete["missed"]);
+
+    let edited = before.replace("x - 1", "x - 2");
+    fs::write(&source, &edited).unwrap();
+    let changed = run(root, &["--list"], 0);
+    assert_eq!(changed["run"], 5);
+    assert_eq!(changed["reused"], 0);
+    commit("change sub");
+    assert_eq!(run(root, &["--list"], 0)["selected"], 0);
+    assert_eq!(
+        run(root, &["--list", "--since", "HEAD~1"], 0)["selected"],
+        5
+    );
+    command(
+        root,
+        env!("CARGO_BIN_EXE_cargo-mutator"),
+        &["--diff", "edit.patch", "--list"],
+        5,
+    );
+    fs::write(
+        tests,
+        "#[test] fn add() { assert_eq!(demo::plus(2), 9); }\n",
+    )
+    .unwrap();
+    let changed_test = run(root, &["--list"], 0);
+    assert_eq!(changed_test["run"], changed_test["total"]);
+    assert_eq!(changed_test["reused"], 0);
+    assert!(
+        changed_test["fullReason"]
+            .as_str()
+            .unwrap()
+            .contains("tests/check.rs")
+    );
+    command(
+        root,
+        env!("CARGO_BIN_EXE_cargo-mutator"),
+        &["--since", "HEAD"],
+        4,
+    );
+    assert_eq!(fs::read_to_string(&source).unwrap(), edited);
+
+    commit("change test");
+    fs::write(
+        root.join("demo [1]/tests/new.rs"),
+        "#[test] fn added() {}\n",
+    )
+    .unwrap();
+    assert_eq!(run(root, &["--list"], 0)["selected"], 10);
+}

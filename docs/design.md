@@ -33,7 +33,9 @@ Sources: `docs/research/` (stryker-js f2a49ff / cargo-mutants 9b09f6c / pitest 1
 mutator (cli)      git invocation, fs, report output
 ```
 
-The [experimental Rust core](../crates/mutator-core/README.md) implements planning and coverage merging. The CLI still uses TypeScript. The same fixtures exercise both planners in CI. Instrumentation remains a separate pure function that can later move to Rust.
+The [experimental Rust core](../crates/mutator-core/README.md) implements planning, coverage merging and unified diff selection. The npm CLI still uses TypeScript. The same fixtures exercise both implementations in CI.
+
+[cargo mutator](../crates/cargo-mutator/README.md) uses the Rust core to select changed functions or individual spans from the cargo-mutants inventory. It delegates execution to cargo-mutants and verifies the baseline and exact set of outcomes. The runner reports an aggregate workspace verdict, so reuse requires matching workspace inputs and an explicit cache key. Test edits trigger full selection. The adapter cannot attribute a kill to a polyproctor test unit.
 
 ## instrument (inherited from stryker + improvements)
 

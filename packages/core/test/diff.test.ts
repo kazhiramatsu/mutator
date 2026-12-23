@@ -4,8 +4,8 @@ import {
   lineRanges,
   parseUnifiedDiff,
   selectMutants,
-  type FileDiff,
-} from '../src/diff.ts';
+} from './rust-parity.ts';
+import type { FileDiff } from '../src/diff.ts';
 import type { Range } from '../src/types.ts';
 
 const d = (...lines: string[]) => lines.join('\n') + '\n';
@@ -283,6 +283,10 @@ describe('changedLines (cargo-mutants semantics)', () => {
 });
 
 describe('lineRanges', () => {
+  it('counts supplementary characters as two UTF-16 units', () => {
+    expect(lineRanges('🌙\r\n月', [2])).toEqual([{ start: 4, end: 5 }]);
+  });
+
   const src = 'ab\ncde\n\nfg';
 
   it('maps a single line to [start, end) excluding the newline', () => {
