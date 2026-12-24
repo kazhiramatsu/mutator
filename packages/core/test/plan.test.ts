@@ -205,6 +205,22 @@ describe('plan ordering', () => {
     expect(runTests(e)).toEqual(['t1', 'ghost']);
   });
 
+  it('keeps prior killers in recorded order even when a faster one also killed a sibling', () => {
+    const a = mutant('a');
+    const b = mutant('b');
+    const tests = [test('fast', 1), test('slow', 50), test('other', 2)];
+    const previous = snapshot([
+      result(a, 'Killed', ['fast', 'slow'], ['slow', 'fast']),
+      result(b, 'Killed', ['fast', 'other'], ['fast', 'other']),
+    ], tests);
+    const coverage = cov({ a: ['other', 'fast', 'slow', 'fast'] });
+    const changed = mutant('a', { hash: 'h2' });
+    const e = plan(input({ mutants: [changed, b], tests, previous, coverage }))[0]!;
+    expect(runTests(e)).toEqual(['slow', 'fast', 'other']);
+    expect(e).toMatchObject({ timeoutMs: 5080 });
+    expect(coverage.get('a')).toEqual(['other', 'fast', 'slow', 'fast']);
+  });
+
   it('previous killers first, then sibling killers by count, then the rest', () => {
     const a = mutant('a');
     const s1 = mutant('s1');

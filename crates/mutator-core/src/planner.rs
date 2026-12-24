@@ -290,12 +290,17 @@ impl<'a> Index<'a> {
                 None => (2, duration, 0.0),
             }
         };
-        tests.sort_by(|a, b| {
-            rank(a)
-                .partial_cmp(&rank(b))
+        // Ranking looks up coverage history and duration by test ID. Do it
+        // once per test, even when many tests share the same duration.
+        let mut ranked: Vec<_> = tests.iter().map(|&id| (id, rank(id))).collect();
+        ranked.sort_unstable_by(|(a, left), (b, right)| {
+            left.partial_cmp(right)
                 .unwrap_or(Ordering::Equal)
                 // JavaScript compares strings by UTF-16 code units.
                 .then_with(|| a.encode_utf16().cmp(b.encode_utf16()))
         });
+        for (test, (id, _)) in tests.iter_mut().zip(ranked) {
+            *test = id;
+        }
     }
 }
