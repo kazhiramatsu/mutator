@@ -131,6 +131,14 @@ fn changed_function_and_project_cache() {
     let warm = run(root, &["--diff", "edit.patch"], 0);
     assert_eq!(warm["reused"], count);
     assert_eq!(warm["run"], 0);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let original = fs::metadata(&source).unwrap().permissions();
+        fs::set_permissions(&source, fs::Permissions::from_mode(original.mode() ^ 0o100)).unwrap();
+        assert_eq!(run(root, &["--all", "--list"], 0)["reused"], 0);
+        fs::set_permissions(&source, original).unwrap();
+    }
     for flags in [
         &["--list", "--json"][..],
         &["--list", "--json", "--cache-key", "changed"],

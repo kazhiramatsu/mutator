@@ -190,6 +190,24 @@ pub fn save_cache(path: &Path, snapshot: &impl Serialize) -> Result<()> {
     Ok(())
 }
 
+/// Include executable bits in every layer of workspace reuse, including
+/// syntax-normalized sources. Read/write permission changes alone are irrelevant.
+pub fn executable_bits(path: &Path) -> Result<u32> {
+    let metadata = path.symlink_metadata()?;
+    ensure!(
+        metadata.is_file(),
+        "unsupported cache input: {}",
+        path.display()
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        Ok(metadata.permissions().mode() & 0o111)
+    }
+    #[cfg(not(unix))]
+    Ok(0)
+}
+
 pub fn workspace_files(language: Language<'_>) -> Result<BTreeSet<String>> {
     let tracked = read(Command::new("git").args(["ls-files", "--cached", "-z", "--", "."]))?;
     let mut paths: BTreeSet<_> = tracked.split_terminator('\0').map(str::to_owned).collect();

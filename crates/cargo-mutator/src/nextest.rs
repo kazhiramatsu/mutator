@@ -204,7 +204,7 @@ impl Filter {
                 "started" if !completed.contains(id) && started.insert(id) => (),
                 status @ ("ok" | "failed") if started.remove(id) => {
                     completed.insert(id);
-                    if marker.is_some() && event.get("reason").is_some() {
+                    if event.get("reason").is_some() {
                         return None;
                     }
                     if status == terminal {
@@ -400,6 +400,7 @@ mod tests {
         assert!(filter().switched_killers(&failure, "other").is_none());
         failed["reason"] = json!("time limit exceeded");
         assert!(filter().switched_killers(&log(&failed), "id").is_none());
+        assert!(filter().events(&log(&failed), "failed").is_none());
         let mut two = filter();
         two.events.insert(
             "demo::second$probe".into(),

@@ -134,42 +134,34 @@ impl Changes {
         );
         let mut changes = Changes::default();
         for file in &files {
-            if let Some(old) = &file.old_path {
-                check_path(old)?;
-                if old.ends_with(language.extension)
-                    && !file
-                        .new_path
-                        .as_deref()
-                        .is_some_and(|new| new.ends_with(language.extension))
-                {
-                    if external && file.new_path.is_none() {
-                        ensure!(
-                            !Path::new(old).try_exists()?,
-                            "deleted file still exists: {old}"
-                        );
-                    }
-                    changes.reason = Some(format!("removed {} source: {old}", language.name));
-                    continue;
-                }
+            let old = file.old_path.as_deref();
+            let new = file.new_path.as_deref();
+            let name = new.or(old).context("diff has no file name")?;
+            for path in old.into_iter().chain(new) {
+                check_path(path)?;
             }
-            let name = file
-                .new_path
-                .as_deref()
-                .or(file.old_path.as_deref())
-                .context("diff has no file name")?;
-            check_path(name)?;
-            if (language.global)(name)
-                || file
-                    .old_path
-                    .as_deref()
-                    .is_some_and(|p| (language.global)(p))
-            {
+            let source_file = new.is_some_and(|s| s.ends_with(language.extension));
+            let global = old.into_iter().chain(new).any(language.global);
+            if global {
                 changes.reason = Some(format!("test or build input: {name}"));
+            } else if !source_file && old.is_some_and(|s| s.ends_with(language.extension)) {
+                changes.reason = Some(format!("removed {} source: {name}", language.name));
             }
-            if !name.ends_with(language.extension) {
+            if new.is_none() {
+                if external {
+                    ensure!(
+                        !Path::new(name).try_exists()?,
+                        "deleted file still exists: {name}"
+                    );
+                }
+                continue;
+            }
+            // Full selection still promises the supplied patch matches this checkout.
+            if !source_file && !(external && global) {
                 continue;
             }
             if file.binary {
+                ensure!(!external, "cannot verify binary diff for {name}");
                 changes.reason = Some(format!("binary {} source: {name}", language.name));
                 continue;
             }
@@ -183,6 +175,10 @@ impl Changes {
                 "source outside workspace: {name}"
             );
             let source = fs::read_to_string(name).with_context(|| format!("reading {name}"))?;
+            if !source_file {
+                verify(file, &source, name, &[])?;
+                continue;
+            }
             let scopes: Vec<_> = candidates
                 .iter()
                 .filter(|c| c.file == name)
@@ -281,6 +277,8 @@ mod tests {
     #[test]
     fn reject_stale_incomplete_and_out_of_workspace_rust_diffs() {
         for patch in [
+            "--- a/Cargo.toml\n+++ b/Cargo.toml\n@@ -1 +1 @@\n-a\n+stale\n",
+            "--- a/Cargo.toml\n+++ /dev/null\n@@ -1 +0,0 @@\n-gone\n",
             "--- a/src/lib.rs\n+++ /dev/null\n@@ -1 +0,0 @@\n-gone\n",
             "--- a/src/lib.rs\n+++ b/src/lib.rs\n",
             "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-before\n+stale\n",
@@ -297,7 +295,7 @@ mod tests {
         for patch in [
             "diff --git a/src/old.rs b/src/old.txt\nrename from src/old.rs\nrename to src/old.txt\n",
             "--- a/src/old.rs\n+++ /dev/null\n@@ -1 +0,0 @@\n-gone\n",
-            "--- a/lib/Cargo.toml\n+++ b/lib/Cargo.toml\n@@ -1 +1 @@\n-a\n+b\n",
+            "--- a/Cargo.toml\n+++ b/Cargo.toml\n@@ -1 +1 @@\n-a\n+[package]\n",
         ] {
             assert!(
                 Changes::patch(patch, &[], LANGUAGE)

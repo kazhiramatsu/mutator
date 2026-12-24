@@ -113,20 +113,20 @@ pub fn snapshot(key: &str, coverage: bool) -> Result<Inputs> {
         if !path.try_exists()? {
             continue;
         }
-        ensure!(path.is_file(), "cannot cache submodule: {name}");
+        let mode = mutator_runner::executable_bits(path)?;
         let bytes = fs::read(path)?;
         let raw = blake3::hash(&bytes).to_hex().to_string();
-        exact.push((name.clone(), raw.clone()));
+        exact.push((name.clone(), mode, raw.clone()));
         if name.ends_with(".rs")
             && !name.ends_with("build.rs")
             && let Some((normalized, shared, functions)) = syntax(&bytes, coverage)
         {
-            tree.push((name.clone(), normalized));
-            global.push((name.clone(), shared));
+            tree.push((name.clone(), mode, normalized));
+            global.push((name.clone(), mode, shared));
             bodies.insert(name, functions);
         } else {
-            tree.push((name.clone(), raw.clone()));
-            global.push((name, raw));
+            tree.push((name.clone(), mode, raw.clone()));
+            global.push((name, mode, raw));
         }
     }
     Ok(Inputs {

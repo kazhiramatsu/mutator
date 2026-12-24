@@ -33,11 +33,9 @@ fn fingerprint(args: &Args, runner: &dyn Runner) -> Result<String> {
         if !path.try_exists()? {
             continue;
         }
-        ensure!(
-            path.is_file() && !path.is_symlink(),
-            "unsupported cache input: {file}"
-        );
-        inputs.insert(file.clone(), blake3::hash(&fs::read(path)?).to_string());
+        let mode = mutator_runner::executable_bits(path)?;
+        let hash = blake3::hash(&fs::read(path)?).to_string();
+        inputs.insert(file, (mode, hash));
     }
     Ok(digest(&(
         "scripts-v1",

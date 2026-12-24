@@ -186,3 +186,19 @@ fn prefetch_only_when_the_baseline_needs_a_fresh_inventory() {
         "describe\nfingerprint\nbaseline\nexecute\nfingerprint\n"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn executable_mode_changes_invalidate_cached_results() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = fixture();
+    let root = temp.path();
+    let path = root.join("tests/input");
+    let chmod = |mode| fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+    chmod(0o755);
+    assert_eq!(run(root, &["--all"], "", 2)["run"], 2);
+    chmod(0o555);
+    assert_eq!(run(root, &["--all"], "", 2)["reused"], 2);
+    chmod(0o644);
+    assert_eq!(run(root, &["--all"], "", 2)["run"], 2);
+}
