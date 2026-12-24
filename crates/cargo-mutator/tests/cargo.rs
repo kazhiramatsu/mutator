@@ -432,4 +432,114 @@ fn nextest_attributes_failures_and_rechecks_survivors() {
         caught["nextestFilters"],
         serde_json::json!([[first_id, second_id]])
     );
+    let switched = run(root, &["--all", "--switch", "--nextest"], 0);
+    assert_eq!(switched["switching"]["confirmed"], 1);
+    assert_eq!(switched["switching"]["fallback"], 1);
+    assert_eq!(find_false(&switched), caught);
+}
+
+#[test]
+fn switching_matches_native_and_rechecks_survivors() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    command(root, "git", &["init", "-q"], 0);
+    fs::create_dir(root.join("src")).unwrap();
+    fs::create_dir(root.join("tests")).unwrap();
+    fs::write(root.join(".gitignore"), "/target/\n").unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .unwrap();
+    let source = "pub fn plus(x: i32) -> i32 {\n    let 月 = x;\n    月 + 1\n}\npub fn allowed(x: bool) -> bool { x }\n";
+    fs::write(root.join("src/lib.rs"), source).unwrap();
+    fs::write(root.join("tests/check.rs"), "#[test] fn add() { assert_eq!(demo::plus(2), 3); }\n#[test] fn check() { assert!(demo::allowed(true)); }\n").unwrap();
+    command(root, "cargo", &["generate-lockfile"], 0);
+    let args = &["--all", "--switch"];
+    let preview = run(root, &["--all", "--switch", "--list"], 0);
+    assert_eq!(preview["selected"], 7);
+    assert_eq!(preview["switching"]["builds"], 0);
+    let native = run(root, &["--all"], 2);
+    let switched = run(root, args, 2);
+    let verdicts = |report: &Value| {
+        report["mutants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| (m["name"].to_string(), m["outcome"].to_string()))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    assert_eq!(verdicts(&native), verdicts(&switched));
+    assert_eq!(
+        switched["switching"],
+        serde_json::json!({"builds":1,"instrumented":7,"confirmed":6,"fallback":1})
+    );
+    assert_eq!(switched["missed"], 1);
+    let warm = run(root, args, 2);
+    assert_eq!(warm["run"], 0);
+    assert_eq!(warm["switching"]["builds"], 0);
+    assert_eq!(run(root, &["--all", "--list"], 0)["reused"], 7);
+    assert_eq!(fs::read_to_string(root.join("src/lib.rs")).unwrap(), source);
+    fs::write(
+        root.join("tests/check.rs"),
+        "#[test] fn broken() { panic!() }",
+    )
+    .unwrap();
+    command(root, env!("CARGO_BIN_EXE_cargo-mutator"), args, 4);
+}
+
+// cargo-mutants 27.1.0 includes StructField despite --re. A partial
+// confirmation must neither abort nor count the unrelated mutation.
+#[test]
+fn switching_confirms_exact_subset_with_unrelated_struct_update() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    command(root, "git", &["init", "-q"], 0);
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname=\"sample\"\nversion=\"0.1.0\"\nedition=\"2024\"\n",
+    )
+    .unwrap();
+    let source = r#"pub fn allowed(x: bool) -> bool { x }
+
+#[derive(Default)]
+pub struct Settings { pub enabled: bool, pub other: bool }
+pub fn settings(x: bool) -> Settings {
+    Settings { enabled: x, ..Settings::default() }
+}
+#[test] fn check() { assert!(allowed(true)); }
+"#;
+    fs::write(root.join("src/lib.rs"), source).unwrap();
+    fs::write(root.join("edit.diff"), "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-pub fn allowed(x: bool) -> bool { !x }\n+pub fn allowed(x: bool) -> bool { x }\n").unwrap();
+    command(root, "cargo", &["generate-lockfile"], 0);
+    let report = run(root, &["--switch", "--diff", "edit.diff"], 2);
+    assert_eq!(report["selected"], 2);
+    assert!(report["total"].as_u64().unwrap() > 2);
+    assert_eq!(report["switching"]["confirmed"], 1);
+    assert_eq!(report["switching"]["fallback"], 1);
+    assert_eq!(report["missed"], 1);
+}
+
+#[test]
+fn failed_switched_build_runs_the_native_suite() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    command(root, "git", &["init", "-q"], 0);
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname=\"sample\"\nversion=\"0.1.0\"\nedition=\"2024\"\n",
+    )
+    .unwrap();
+    let source = "#![no_std]\npub fn allowed(x: bool) -> bool { x }\n";
+    fs::write(root.join("src/lib.rs"), source).unwrap();
+    command(root, "cargo", &["generate-lockfile"], 0);
+    let report = run(root, &["--all", "--switch"], 2);
+    assert_eq!(
+        report["switching"],
+        serde_json::json!({"builds":1,"instrumented":2,"confirmed":0,"fallback":2})
+    );
+    assert_eq!(report["missed"], 2);
+    assert_eq!(fs::read_to_string(root.join("src/lib.rs")).unwrap(), source);
 }

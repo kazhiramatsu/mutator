@@ -16,7 +16,7 @@ In a pull request, describe the failing behavior and how you verified the fix. U
 
 Work on the [experimental Rust core](crates/mutator-core/README.md) with the pinned Rust toolchain and Node.js 24+. Run `just rust-check` to check formatting, run Clippy and Rust tests, then compare planning and diff selection with TypeScript. Run `just rust-parity` for the comparison alone. The standard pnpm tasks still work without Rust.
 
-For [cargo mutator](crates/cargo-mutator/README.md), install cargo-mutants 27.1.0, cargo-nextest 0.9.138 and matching LLVM tools (`rustup component add llvm-tools-preview`), then run `just cargo-e2e`. It compares selection with `cargo mutants --in-diff` and checks reuse, detection by individual tests and doctest fallback in temporary Git workspaces.
+For [cargo mutator](crates/cargo-mutator/README.md), install cargo-mutants 27.1.0, cargo-nextest 0.9.138 and matching LLVM tools (`rustup component add llvm-tools-preview`), then run `just cargo-e2e`. It compares selection with `cargo mutants --in-diff` and checks reuse, detection by individual tests, switched versus ordinary verdicts and fallback to doctests in temporary Git workspaces.
 
 ## Publish a patch release
 

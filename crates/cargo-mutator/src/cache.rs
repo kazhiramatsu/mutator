@@ -53,6 +53,9 @@ pub enum Mode {
     Workspace,
     Coverage,
     Nextest,
+    Switch,
+    SwitchCoverage,
+    SwitchNextest,
 }
 
 impl Mode {
@@ -61,15 +64,31 @@ impl Mode {
             Self::Workspace => "target/mutator/verdicts-v2.json",
             Self::Coverage => "target/mutator/coverage-v2.json",
             Self::Nextest => "target/mutator/nextest-v1.json",
+            Self::Switch => "target/mutator/switch-v1.json",
+            Self::SwitchCoverage => "target/mutator/switch-coverage-v1.json",
+            Self::SwitchNextest => "target/mutator/switch-nextest-v1.json",
         }
     }
+    fn coverage(self) -> bool {
+        !matches!(self, Self::Workspace | Self::Switch)
+    }
     fn snapshot(self, key: &str) -> Result<inputs::Inputs> {
-        if self == Self::Nextest {
+        if !matches!(self, Self::Workspace | Self::Coverage) {
             let version =
-                crate::read(std::process::Command::new("cargo").args(["nextest", "--version"]))?;
-            return inputs::snapshot(&inputs::digest(&("nextest-v1", key, version)), true);
+                crate::read(std::process::Command::new("cargo").args(["nextest", "--version"]));
+            let version = if matches!(self, Self::Switch | Self::SwitchCoverage) {
+                version.unwrap_or_default()
+            } else {
+                version?
+            };
+            let tag = if self == Self::Nextest {
+                "nextest-v1"
+            } else {
+                self.file()
+            };
+            return inputs::snapshot(&inputs::digest(&(tag, key, version)), self.coverage());
         }
-        inputs::snapshot(key, self == Self::Coverage)
+        inputs::snapshot(key, self.coverage())
     }
 }
 
@@ -83,7 +102,7 @@ impl Cache {
         let Some(key) = key else {
             return Ok(Self::default());
         };
-        let coverage = mode != Mode::Workspace;
+        let coverage = mode.coverage();
         let inputs = mode.snapshot(key)?;
         let path = Path::new(mode.file());
         let mut store: Store = if path.try_exists()? {

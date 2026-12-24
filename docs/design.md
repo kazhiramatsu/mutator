@@ -39,6 +39,8 @@ The [experimental Rust core](../crates/mutator-core/README.md) implements planni
 
 With `--nextest`, the runner uses a matching baseline pass and a named test failure to record a killer. A previous killer can prioritize the next run after an edit, but the verdict still needs to be revalidated. Pending mutants without a confirmed kill after filtering run against the ordinary workspace suite, including doctests. A timeout remains inconclusive. No polyproctor history is written by this adapter.
 
+The experimental `--switch` runner compiles eligible Rust variants together in a temporary workspace. Each variant replaces one span in the original function body. Nextest runs the same binaries first without a mutation and then with one active ID per process. A failure must include that ID's activation marker to count as a kill. Unconfirmed and unsupported candidates go back to cargo-mutants. Switched runs keep a separate verdict cache.
+
 ## instrument (inherited from stryker + improvements)
 
 - **Inherited**: mutation switching, self-rewriting lazy helpers, `globalThis` namespace, infinite-loop detection via hitLimit, static/perTest coverage split, automatic hoisting to the nearest placeable ancestor, `.name` preservation, equivalence reduction in `&&`/`||` contexts, reporting ignored mutants too

@@ -1,4 +1,4 @@
-//! Select Rust mutants with mutator-core. cargo-mutants owns generation and execution.
+//! Select Rust mutants with mutator-core and execute cargo-mutants candidates.
 #![forbid(unsafe_code)]
 mod cache;
 mod changes;
@@ -6,6 +6,7 @@ mod coverage;
 mod inputs;
 mod nextest;
 mod runner;
+mod switching;
 
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, ValueEnum};
@@ -59,6 +60,9 @@ struct Args {
     /// Enable coverage and run prior killers first with cargo-nextest. Confirm survivors with cargo test.
     #[arg(long, requires = "cache_key")]
     nextest: bool,
+    /// Experimentally compile multiple mutants together and switch them at runtime with nextest.
+    #[arg(long)]
+    switch: bool,
     /// Parallel jobs passed to cargo-mutants.
     #[arg(short = 'j', long)]
     jobs: Option<std::num::NonZeroUsize>,
@@ -103,6 +107,8 @@ struct Report<'a> {
     missed: usize,
     coverage_pending: bool,
     full_reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    switching: Option<switching::Stats>,
     mutants: Vec<Row<'a>>,
 }
 
@@ -138,12 +144,13 @@ fn execute(args: Args) -> Result<u8> {
         .iter()
         .filter(|c| changes.matches(c, mode))
         .collect();
-    let mode = if args.nextest {
-        cache::Mode::Nextest
-    } else if args.coverage {
-        cache::Mode::Coverage
-    } else {
-        cache::Mode::Workspace
+    let mode = match (args.switch, args.nextest, args.coverage) {
+        (true, true, _) => cache::Mode::SwitchNextest,
+        (true, false, true) => cache::Mode::SwitchCoverage,
+        (true, false, false) => cache::Mode::Switch,
+        (false, true, _) => cache::Mode::Nextest,
+        (false, false, true) => cache::Mode::Coverage,
+        (false, false, false) => cache::Mode::Workspace,
     };
     let mut cache = cache::Cache::load(
         args.cache_key.as_deref(),
@@ -170,7 +177,7 @@ fn execute(args: Args) -> Result<u8> {
     let full_baseline = if names.is_empty() {
         cache.measured
     } else {
-        args.nextest && !args.list
+        (args.nextest || args.switch) && !args.list
     };
     if full_baseline
         && !Command::new("cargo")
@@ -181,14 +188,37 @@ fn execute(args: Args) -> Result<u8> {
     {
         return Ok(4);
     }
+    let mut switching = args.switch.then(switching::Stats::default);
     if !args.list && !names.is_empty() {
+        let engine = switching.as_mut().and_then(|stats| {
+            switching::Engine::prepare(&selected, &names, stats)
+                .inspect_err(|e| eprintln!("switching unavailable, using cargo-mutants: {e:#}"))
+                .ok()
+        });
         let mut run = if args.nextest {
-            nextest::run(&mut rows, candidates.len(), args.jobs)?
+            nextest::run(&mut rows, candidates.len(), args.jobs, engine.as_ref())?
+        } else if let Some(engine) = &engine {
+            nextest::confirm(
+                engine.run(&names, &engine.all),
+                &rows,
+                candidates.len(),
+                args.jobs,
+            )?
         } else {
             runner::run(&names, candidates.len(), args.jobs, runner::Tool::Default)?
         };
         if !matches!(run.exit, 0 | 2 | 3) {
             return Ok(run.exit);
+        }
+        if let Some(stats) = &mut switching {
+            if engine.is_some() {
+                stats.confirmed = run.killers.len();
+            }
+            stats.fallback = names.len() - stats.confirmed;
+            eprintln!(
+                "switching: {} build attempts, {} instrumented, {} confirmed, {} fallback",
+                stats.builds, stats.instrumented, stats.confirmed, stats.fallback
+            );
         }
         code = run.exit;
         for row in rows.iter_mut().filter(|r| r.outcome.is_none()) {
@@ -219,6 +249,7 @@ fn execute(args: Args) -> Result<u8> {
         missed,
         coverage_pending: cache.pending && !selected.is_empty(),
         full_reason: changes.reason,
+        switching,
         mutants: rows,
     };
     if args.json {

@@ -2,7 +2,7 @@
 
 Run cargo-mutants on changed Rust functions in a Cargo workspace. This experimental
 subcommand uses [mutator-core](../mutator-core) to select spans and plan reuse.
-cargo-mutants generates the candidates, builds each mutant and runs the workspace tests.
+cargo-mutants generates the candidates and, by default, builds and tests each mutant.
 
 ## Try it
 
@@ -133,6 +133,47 @@ then the remaining covering tests if necessary.
 Each distinct filter group can require a fresh build and baseline. Projects
 with many small groups or frequent survivors may take longer with this option.
 
+## Compile multiple mutants together
+
+Use the experimental `--switch` flag in a Git workspace with cargo-nextest installed.
+The flag works without LLVM or a cache key. Combine it with `--nextest` and the
+LLVM setup above to prioritize previous killers and other covering tests.
+
+```sh
+cargo mutator --since origin/main --switch -j 2 --json
+cargo mutator --all --switch --nextest --cache-key local-v1 -j 2 --json
+```
+
+1. Run the ordinary workspace baseline, including doctests. Copy tracked and
+   non-ignored untracked files and Cargo.lock to a temporary directory.
+2. Build the eligible variants together. Each arm contains the original function
+   body with exactly one replacement. Check the resulting test binaries once
+   with every variant disabled.
+3. Reuse the binaries with a different `CARGO_MUTATOR_ACTIVE` value for each
+   pending mutant. Mutants run sequentially. Nextest can run tests in parallel.
+   Accept a kill only if a test that passed the control run fails with that
+   mutant's activation marker in its captured output.
+4. Send unsupported mutations and inconclusive results, including passing tests
+   and nextest timeouts, to cargo-mutants. The ordinary workspace suite can
+   still catch a mutant in a doctest. If preparation, compilation or the
+   control run fails, use the existing runner for the entire pending batch.
+
+The initial subset covers literal return values and common unary and binary
+operators in synchronous, safe Rust functions and methods returning primitive
+numbers or booleans. Const functions, files with explicit location or include
+macros and large expansions are skipped. Custom `.cargo/mutants.toml` or
+`.config/nextest.toml` files disable switching. The temporary build needs access
+to the workspace dependencies. Tests sensitive to paths, environment variables,
+captured stderr, execution order or timing may behave differently. Check such
+projects with an uncached ordinary run.
+
+With `--switch`, JSON includes `switching` with four counts. `builds` counts
+attempts to compile the combined variants, excluding baselines, coverage and
+native fallback builds. `instrumented` counts variants placed in the copy,
+`confirmed` counts witnessed kills and `fallback` counts pending mutants passed
+to cargo-mutants. A preview or fully reused run reports four zeros. Switched
+verdicts use separate `switch*-v1.json` cache files. `-j` applies to cargo-mutants.
+
 ## Output and exit status
 
 `--list` plans without executing tests. `--json` writes one report to stdout on
@@ -141,7 +182,9 @@ a completed run or preview. Runner progress goes to stderr. The report contains
 with each name, decision and outcome. In a preview, `run` is the planned count
 and pending outcomes are null.
 
-Partial runs use exact name filters, split into batches to bound command size.
+Partial cargo-mutants runs use exact name filters, split into batches to bound command size.
+If cargo-mutants includes extra struct field deletions despite the filter, the
+adapter adds a line filter and checks the selected names again before execution.
 Each batch runs its own baseline and saves native output under
 `target/mutator/run-*/batch-*/mutants.out/`. If a fresh coverage measurement
 allows reusing all selected results, the ordinary workspace baseline still runs.

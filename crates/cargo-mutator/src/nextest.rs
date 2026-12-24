@@ -3,6 +3,7 @@
 use crate::{
     Outcome, Row, read,
     runner::{self, Record, Run, Scenario, Tool},
+    switching::Engine,
 };
 use anyhow::{Result, ensure};
 use serde::Deserialize;
@@ -56,11 +57,11 @@ struct Match {
     status: String,
 }
 
-struct Test {
+pub struct Test {
     predicate: String,
     event: String,
 }
-type Catalog = BTreeMap<String, Test>;
+pub type Catalog = BTreeMap<String, Test>;
 
 fn simple(name: &str) -> bool {
     !name.is_empty()
@@ -73,17 +74,19 @@ fn simple(name: &str) -> bool {
 // its JSON events use package::target$case. Never match a bare test name.
 fn discover() -> Result<Catalog> {
     let root = env::current_dir()?.canonicalize()?;
-    let meta: Metadata = serde_json::from_str(&read(Command::new("cargo").args([
-        "metadata",
-        "--format-version=1",
-        "--no-deps",
-    ]))?)?;
-    let inventory: Inventory = serde_json::from_str(&read(Command::new("cargo").args([
+    let meta = read(Command::new("cargo").args(["metadata", "--format-version=1", "--no-deps"]))?;
+    let inventory = read(Command::new("cargo").args([
         "nextest",
         "list",
         "--workspace",
         "--message-format=json",
-    ]))?)?;
+    ]))?;
+    catalog(&root, &meta, &inventory)
+}
+
+pub fn catalog(root: &Path, meta: &str, inventory: &str) -> Result<Catalog> {
+    let meta: Metadata = serde_json::from_str(meta)?;
+    let inventory: Inventory = serde_json::from_str(inventory)?;
     let mut catalog = Catalog::new();
     let mut ambiguous = BTreeSet::new();
     for (binary, suite) in inventory.rust_suites {
@@ -97,7 +100,7 @@ fn discover() -> Result<Catalog> {
         else {
             continue;
         };
-        let Ok(src) = target.src_path.strip_prefix(&root) else {
+        let Ok(src) = target.src_path.strip_prefix(root) else {
             continue;
         };
         let src = src.to_string_lossy().replace('\\', "/");
@@ -124,11 +127,26 @@ fn discover() -> Result<Catalog> {
 }
 
 pub struct Filter {
-    expression: String,
+    pub expression: String,
     events: BTreeMap<String, String>,
 }
 
 impl Filter {
+    pub fn all(catalog: &Catalog) -> Result<Self> {
+        let events: BTreeMap<_, _> = catalog
+            .iter()
+            .map(|(id, t)| (t.event.clone(), id.clone()))
+            .collect();
+        ensure!(
+            !events.is_empty() && events.len() == catalog.len(),
+            "missing or ambiguous nextest cases"
+        );
+        Ok(Self {
+            expression: String::new(),
+            events,
+        })
+    }
+
     fn new(tests: &[String], catalog: &Catalog) -> Option<Self> {
         let mut parts = Vec::new();
         let mut events = BTreeMap::new();
@@ -164,6 +182,15 @@ impl Filter {
     }
 
     fn events(&self, log: &str, terminal: &str) -> Option<BTreeSet<String>> {
+        self.verified(log, terminal, None)
+    }
+
+    fn verified(
+        &self,
+        log: &str,
+        terminal: &str,
+        marker: Option<&str>,
+    ) -> Option<BTreeSet<String>> {
         let mut started = BTreeSet::new();
         let mut completed = BTreeSet::new();
         let mut results = BTreeSet::new();
@@ -177,7 +204,15 @@ impl Filter {
                 "started" if !completed.contains(id) && started.insert(id) => (),
                 status @ ("ok" | "failed") if started.remove(id) => {
                     completed.insert(id);
+                    if marker.is_some() && event.get("reason").is_some() {
+                        return None;
+                    }
                     if status == terminal {
+                        if let Some(marker) = marker
+                            && !event["stdout"].as_str()?.lines().any(|line| line == marker)
+                        {
+                            continue;
+                        }
                         results.insert(id.clone());
                     } else if terminal == "ok" {
                         return None;
@@ -186,7 +221,16 @@ impl Filter {
                 _ => return None,
             }
         }
-        started.is_empty().then_some(results)
+        (started.is_empty() && completed.len() == self.events.len()).then_some(results)
+    }
+
+    pub fn passed(&self, log: &str) -> bool {
+        self.events(log, "ok").is_some()
+    }
+
+    pub fn switched_killers(&self, log: &str, id: &str) -> Option<Vec<String>> {
+        let ids = self.verified(log, "failed", Some(&format!("cargo-mutator:{id}")))?;
+        (!ids.is_empty()).then(|| ids.into_iter().collect())
     }
 
     pub fn attribution(&self, dir: &Path, records: &[Record]) -> HashMap<String, Vec<String>> {
@@ -196,8 +240,8 @@ impl Filter {
             .iter()
             .find(|r| matches!(r.scenario, Scenario::Baseline))
             .and_then(|r| r.log(dir))
-            .and_then(|text| self.events(&text, "ok"));
-        if !baseline.is_some_and(|ok| ok.len() == self.events.len()) {
+            .is_some_and(|text| self.passed(&text));
+        if !baseline {
             eprintln!(
                 "nextest baseline could not confirm the selected tests; checking with cargo test"
             );
@@ -219,13 +263,27 @@ impl Filter {
     }
 }
 
-pub fn run(rows: &mut [Row<'_>], total: usize, jobs: Option<NonZeroUsize>) -> Result<Run> {
-    let catalog = discover()?;
+pub fn run(
+    rows: &mut [Row<'_>],
+    total: usize,
+    jobs: Option<NonZeroUsize>,
+    engine: Option<&Engine>,
+) -> Result<Run> {
+    let native;
+    let catalog = if let Some(engine) = engine {
+        &engine.catalog
+    } else {
+        native = discover()?;
+        &native
+    };
     let mut result = Run::default();
     for priority in [true, false] {
         let mut groups = BTreeMap::<Vec<String>, Vec<usize>>::new();
         for (i, row) in rows.iter().enumerate() {
-            if row.outcome.is_some() || result.outcomes.contains_key(row.name) {
+            if row.outcome.is_some()
+                || result.outcomes.contains_key(row.name)
+                || engine.is_some_and(|e| !e.supports(row.name))
+            {
                 continue;
             }
             let Some(covered) = &row.covered_by else {
@@ -247,11 +305,15 @@ pub fn run(rows: &mut [Row<'_>], total: usize, jobs: Option<NonZeroUsize>) -> Re
             }
         }
         for (tests, indices) in groups {
-            let Some(filter) = Filter::new(&tests, &catalog) else {
+            let Some(filter) = Filter::new(&tests, catalog) else {
                 continue;
             };
             let names: Vec<_> = indices.iter().map(|&i| rows[i].name).collect();
-            let run = runner::run(&names, total, jobs, Tool::Nextest(&filter))?;
+            let run = if let Some(engine) = engine {
+                engine.run(&names, &filter)
+            } else {
+                runner::run(&names, total, jobs, Tool::Nextest(&filter))?
+            };
             if !matches!(run.exit, 0 | 2 | 3) {
                 return Ok(run);
             }
@@ -274,6 +336,15 @@ pub fn run(rows: &mut [Row<'_>], total: usize, jobs: Option<NonZeroUsize>) -> Re
             }
         }
     }
+    confirm(result, rows, total, jobs)
+}
+
+pub fn confirm(
+    mut result: Run,
+    rows: &[Row<'_>],
+    total: usize,
+    jobs: Option<NonZeroUsize>,
+) -> Result<Run> {
     let remaining: Vec<_> = rows
         .iter()
         .filter(|r| r.outcome.is_none() && !result.outcomes.contains_key(r.name))
@@ -305,6 +376,28 @@ mod tests {
 
     fn event(status: &str) -> String {
         json!({"type":"test","event":status,"name":"demo::first$probe"}).to_string()
+    }
+
+    #[test]
+    fn switched_failures_need_matching_activation_and_a_complete_test_run() {
+        let mut failed = serde_json::from_str::<Value>(&event("failed")).unwrap();
+        let log = |failed: &Value| format!("{}\n{failed}", event("started"));
+        assert!(filter().switched_killers(&log(&failed), "id").is_none());
+        failed["stdout"] = json!("cargo-mutator:id\npanic");
+        let failure = log(&failed);
+        assert_eq!(
+            filter().switched_killers(&failure, "id").unwrap(),
+            ["first.rs::first::probe"]
+        );
+        assert!(filter().switched_killers(&failure, "other").is_none());
+        failed["reason"] = json!("time limit exceeded");
+        assert!(filter().switched_killers(&log(&failed), "id").is_none());
+        let mut two = filter();
+        two.events.insert(
+            "demo::second$probe".into(),
+            "second.rs::second::probe".into(),
+        );
+        assert!(two.switched_killers(&failure, "id").is_none());
     }
 
     #[test]

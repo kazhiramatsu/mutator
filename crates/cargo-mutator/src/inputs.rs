@@ -75,11 +75,9 @@ impl VisitMut for Extract {
     }
 }
 
-fn syntax(bytes: &[u8], coverage: bool) -> Option<(String, String, Vec<Body>)> {
-    let text = std::str::from_utf8(bytes).ok()?;
-    let tokens = text.parse::<proc_macro2::TokenStream>().ok()?.to_string();
+pub fn position_sensitive(tokens: &str) -> bool {
     // A location can be program data. Keep these files byte-sensitive.
-    if [
+    [
         "line !",
         "column !",
         "include !",
@@ -88,7 +86,12 @@ fn syntax(bytes: &[u8], coverage: bool) -> Option<(String, String, Vec<Body>)> {
     ]
     .iter()
     .any(|s| tokens.contains(s))
-    {
+}
+
+fn syntax(bytes: &[u8], coverage: bool) -> Option<(String, String, Vec<Body>)> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    let tokens = text.parse::<proc_macro2::TokenStream>().ok()?.to_string();
+    if position_sensitive(&tokens) {
         return None;
     }
     let tree = digest(&tokens);
@@ -101,6 +104,14 @@ fn syntax(bytes: &[u8], coverage: bool) -> Option<(String, String, Vec<Body>)> {
     Some((tree, digest(&file.to_token_stream().to_string()), parts.0))
 }
 
+pub fn workspace_files() -> Result<BTreeSet<String>> {
+    let tracked = read(Command::new("git").args(["ls-files", "--cached", "-z", "--", "."]))?;
+    let mut paths: BTreeSet<_> = tracked.split_terminator('\0').map(str::to_owned).collect();
+    paths.extend(untracked()?);
+    paths.insert("Cargo.lock".into());
+    Ok(paths)
+}
+
 pub fn snapshot(key: &str, coverage: bool) -> Result<Inputs> {
     let tools = digest(&(
         "cargo-mutator-v2",
@@ -109,15 +120,11 @@ pub fn snapshot(key: &str, coverage: bool) -> Result<Inputs> {
         read(Command::new("cargo").args(["mutants", "--version"]))?,
         read(Command::new("rustc").arg("-vV"))?,
     ));
-    let tracked = read(Command::new("git").args(["ls-files", "--cached", "-z", "--", "."]))?;
-    let mut paths: BTreeSet<_> = tracked.split_terminator('\0').map(str::to_owned).collect();
-    paths.extend(untracked()?);
-    paths.insert("Cargo.lock".into());
     let mut exact = Vec::new();
     let mut tree = Vec::new();
     let mut global = Vec::new();
     let mut bodies = BTreeMap::new();
-    for name in paths {
+    for name in workspace_files()? {
         let path = Path::new(&name);
         ensure!(!path.is_symlink(), "cannot cache symlink: {name}");
         if !path.try_exists()? {

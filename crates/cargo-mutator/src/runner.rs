@@ -3,7 +3,7 @@ use anyhow::{Context, Result, bail, ensure};
 use mutator_core::diff::Range;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
     num::NonZeroUsize,
     path::{Path, PathBuf},
@@ -11,15 +11,15 @@ use std::{
 };
 
 #[derive(Deserialize)]
-struct Position {
-    line: usize,
-    column: usize,
+pub struct Position {
+    pub line: usize,
+    pub column: usize,
 }
 
 #[derive(Deserialize)]
-struct Span {
-    start: Position,
-    end: Position,
+pub struct Span {
+    pub start: Position,
+    pub end: Position,
 }
 
 impl Span {
@@ -34,9 +34,9 @@ impl Span {
 }
 
 #[derive(Deserialize)]
-struct Function {
+pub struct Function {
     function_name: String,
-    span: Span,
+    pub span: Span,
 }
 
 #[derive(Deserialize)]
@@ -46,10 +46,10 @@ pub struct Candidate {
     pub name: String,
     pub file: String,
     package: String,
-    genre: String,
-    replacement: String,
-    span: Span,
-    function: Option<Function>,
+    pub genre: String,
+    pub replacement: String,
+    pub span: Span,
+    pub function: Option<Function>,
 }
 
 impl Candidate {
@@ -95,7 +95,7 @@ fn identify(candidates: &mut [Candidate]) -> Result<()> {
     Ok(())
 }
 
-fn command(filter: Option<&str>) -> Command {
+fn command(filter: Option<&str>, diff: Option<&Path>) -> Command {
     let mut cmd = Command::new("cargo");
     cmd.args([
         "mutants",
@@ -110,15 +110,18 @@ fn command(filter: Option<&str>) -> Command {
     if let Some(re) = filter {
         cmd.arg("--re").arg(re);
     }
+    if let Some(diff) = diff {
+        cmd.arg("--in-diff").arg(diff);
+    }
     cmd
 }
 
 pub fn list() -> Result<Vec<Candidate>> {
-    list_filtered(None)
+    list_filtered(None, None)
 }
 
-fn list_filtered(filter: Option<&str>) -> Result<Vec<Candidate>> {
-    let text = read(command(filter).args(["--list", "--json"]))?;
+fn list_filtered(filter: Option<&str>, diff: Option<&Path>) -> Result<Vec<Candidate>> {
+    let text = read(command(filter, diff).args(["--list", "--json"]))?;
     let mut candidates: Vec<Candidate> =
         serde_json::from_str(&text).context("reading cargo mutants --list --json")?;
     let mut seen = HashSet::new();
@@ -133,6 +136,49 @@ fn list_filtered(filter: Option<&str>) -> Result<Vec<Candidate>> {
         identify(&mut candidates)?;
     }
     Ok(candidates)
+}
+
+// cargo-mutants 27.1.0 can emit StructField even when --re excludes it.
+// Narrow the same regex to the requested lines, then verify the exact set again.
+fn filtered_command(filter: Option<&str>, requested: &[&str], dir: &Path) -> Result<Command> {
+    let Some(re) = filter else {
+        return Ok(command(None, None));
+    };
+    let expected: HashSet<_> = requested.iter().copied().collect();
+    let mut filtered = list_filtered(Some(re), None)?;
+    let path = dir.join("selection.diff");
+    let mut diff = None;
+    if filtered
+        .iter()
+        .any(|c| c.genre == "StructField" && !expected.contains(c.name.as_str()))
+    {
+        let mut files = BTreeMap::<&str, BTreeSet<usize>>::new();
+        for c in filtered
+            .iter()
+            .filter(|c| expected.contains(c.name.as_str()))
+        {
+            files.entry(&c.file).or_default().insert(c.span.start.line);
+        }
+        let mut patch = String::new();
+        for (file, lines) in files {
+            patch.push_str(&format!("--- a/{file}\n+++ b/{file}\n"));
+            for (i, text) in fs::read_to_string(file)?.lines().enumerate() {
+                let n = i + 1;
+                if lines.contains(&n) {
+                    patch.push_str(&format!("@@ -{n},1 +{n},1 @@\n-\n+{text}\n"));
+                }
+            }
+        }
+        fs::write(&path, patch)?;
+        diff = Some(path.as_path());
+        filtered = list_filtered(Some(re), diff)?;
+    }
+    ensure!(
+        filtered.len() == requested.len()
+            && filtered.iter().all(|c| expected.contains(c.name.as_str())),
+        "cargo-mutants filter did not select the requested mutants"
+    );
+    Ok(command(Some(re), diff))
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -287,18 +333,10 @@ pub fn run(
         };
         let (requested, remaining) = rest.split_at(count);
         rest = remaining;
-        // Local cargo-mutants configuration can interact with --re. Check
-        // the effective filter before spending time on the wrong mutants.
-        if filter.is_some() {
-            let filtered = list_filtered(filter.as_deref())?;
-            let expected: HashSet<_> = requested.iter().copied().collect();
-            ensure!(
-                filtered.len() == requested.len()
-                    && filtered.iter().all(|c| expected.contains(c.name.as_str())),
-                "cargo-mutants filter did not select the requested mutants"
-            );
-        }
-        let mut cmd = command(filter.as_deref());
+        batch += 1;
+        let dir = run_dir.join(format!("batch-{batch}"));
+        fs::create_dir(&dir)?;
+        let mut cmd = filtered_command(filter.as_deref(), requested, &dir)?;
         match tool {
             Tool::Default => (),
             Tool::Cargo => {
@@ -306,9 +344,6 @@ pub fn run(
             }
             Tool::Nextest(selection) => selection.configure(&mut cmd),
         }
-        batch += 1;
-        let dir = run_dir.join(format!("batch-{batch}"));
-        fs::create_dir(&dir)?;
         cmd.arg("--output").arg(&dir);
         if let Some(n) = jobs {
             cmd.arg("-j").arg(n.to_string());
