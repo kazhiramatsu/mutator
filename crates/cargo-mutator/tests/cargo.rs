@@ -320,3 +320,116 @@ fn coverage_rechecks_only_affected_functions_and_matches_full() {
         10
     );
 }
+
+#[test]
+fn nextest_attributes_failures_and_rechecks_survivors() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    command(root, "git", &["init", "-q"], 0);
+    for dir in ["src", "tests"] {
+        fs::create_dir(root.join(dir)).unwrap();
+    }
+    fs::write(root.join(".gitignore"), "/target/\n").unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname=\"demo\"\nversion=\"0.1.0\"\nedition=\"2024\"\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/lib.rs"),
+        "pub fn allowed(x: bool) -> bool { x }\n",
+    )
+    .unwrap();
+    let a = root.join("tests/first.rs");
+    let b = root.join("tests/second.rs");
+    let first = "#[test] fn probe() { assert!(demo::allowed(true)); }\n";
+    let second =
+        "#[test] fn probe() { assert!(!demo::allowed(false)); }\n#[test] fn unrelated() {}\n";
+    fs::write(&a, first).unwrap();
+    fs::write(&b, second).unwrap();
+    command(root, "cargo", &["generate-lockfile"], 0);
+    let args = &["--all", "--nextest"];
+    let cold = run(root, args, 0);
+    assert_eq!(cold["run"], 2);
+    let first_id = "tests/first.rs::first::probe";
+    let second_id = "tests/second.rs::second::probe";
+    for row in cold["mutants"].as_array().unwrap() {
+        let killer = if row["name"].as_str().unwrap().ends_with("false") {
+            first_id
+        } else {
+            second_id
+        };
+        assert_eq!(row["killedBy"], serde_json::json!([killer]), "{row}");
+        assert_eq!(
+            row["nextestFilters"],
+            serde_json::json!([[first_id, second_id]])
+        );
+    }
+    let cached = run(root, args, 0);
+    assert_eq!(cached["run"], 0);
+    assert_eq!(
+        cached["mutants"][0]["killedBy"],
+        cold["mutants"][0]["killedBy"]
+    );
+
+    // Move the assertion. The former killer still covers the function.
+    fs::write(&a, "#[test] fn probe() { let _ = demo::allowed(true); }\n").unwrap();
+    fs::write(
+        &b,
+        second.replace("assert!(!", "assert!(demo::allowed(true)); assert!(!"),
+    )
+    .unwrap();
+    let moved = run(root, args, 0);
+    let find_false = |report: &Value| {
+        report["mutants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"].as_str().unwrap().ends_with("false"))
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(
+        find_false(&moved)["nextestFilters"],
+        serde_json::json!([[first_id], [second_id]])
+    );
+    assert_eq!(
+        find_false(&moved)["killedBy"],
+        serde_json::json!([second_id])
+    );
+
+    fs::write(&b, second).unwrap();
+    let weak = run(root, args, 2);
+    assert_eq!(weak["missed"], 1);
+    assert!(find_false(&weak).get("killedBy").is_none());
+    assert_eq!(
+        find_false(&weak)["nextestFilters"],
+        serde_json::json!([[second_id], [first_id]])
+    );
+    let full = command(
+        root,
+        env!("CARGO_BIN_EXE_cargo-mutator"),
+        &["--all", "--json", "-j", "2"],
+        2,
+    );
+    let reference: Value = serde_json::from_slice(&full.stdout).unwrap();
+    assert_eq!(
+        find_false(&weak)["outcome"],
+        find_false(&reference)["outcome"]
+    );
+    assert_eq!(run(root, args, 2)["run"], 0);
+
+    // Only the doctest can catch this mutant. It has no nextest identity.
+    fs::write(
+        root.join("src/lib.rs"),
+        "/// ```\n/// assert!(demo::allowed(true));\n/// ```\npub fn allowed(x: bool) -> bool { x }\n",
+    ).unwrap();
+    let documented = run(root, args, 0);
+    let caught = find_false(&documented);
+    assert_eq!(caught["outcome"], "CaughtMutant");
+    assert!(caught.get("killedBy").is_none());
+    assert_eq!(
+        caught["nextestFilters"],
+        serde_json::json!([[first_id, second_id]])
+    );
+}

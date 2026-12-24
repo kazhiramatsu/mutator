@@ -18,6 +18,8 @@ const VERSION: &str = "cargo-mutator-v2";
 struct Verdict {
     stamp: String,
     outcome: Outcome,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    killed_by: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -42,29 +44,48 @@ pub struct Cache {
     exact: String,
     pub measured: bool,
     pub pending: bool,
-    coverage: bool,
+    mode: Mode,
 }
 
-fn file(coverage: bool) -> &'static str {
-    if coverage {
-        "target/mutator/coverage-v2.json"
-    } else {
-        "target/mutator/verdicts-v2.json"
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    #[default]
+    Workspace,
+    Coverage,
+    Nextest,
+}
+
+impl Mode {
+    fn file(self) -> &'static str {
+        match self {
+            Self::Workspace => "target/mutator/verdicts-v2.json",
+            Self::Coverage => "target/mutator/coverage-v2.json",
+            Self::Nextest => "target/mutator/nextest-v1.json",
+        }
+    }
+    fn snapshot(self, key: &str) -> Result<inputs::Inputs> {
+        if self == Self::Nextest {
+            let version =
+                crate::read(std::process::Command::new("cargo").args(["nextest", "--version"]))?;
+            return inputs::snapshot(&inputs::digest(&("nextest-v1", key, version)), true);
+        }
+        inputs::snapshot(key, self == Self::Coverage)
     }
 }
 
 impl Cache {
     pub fn load(
         key: Option<&str>,
-        coverage: bool,
+        mode: Mode,
         preview: bool,
         candidates: &[Candidate],
     ) -> Result<Self> {
         let Some(key) = key else {
             return Ok(Self::default());
         };
-        let inputs = inputs::snapshot(key, coverage)?;
-        let path = Path::new(file(coverage));
+        let coverage = mode != Mode::Workspace;
+        let inputs = mode.snapshot(key)?;
+        let path = Path::new(mode.file());
         let mut store: Store = if path.try_exists()? {
             serde_json::from_slice(&fs::read(path)?).context("invalid cargo-mutator cache")?
         } else {
@@ -88,13 +109,13 @@ impl Cache {
             exact: inputs.exact,
             measured: coverage && changed && !preview,
             pending: coverage && changed && preview,
-            coverage,
+            mode,
         })
     }
 
     pub fn save(&mut self, key: &str) -> Result<()> {
         ensure!(
-            inputs::snapshot(key, self.coverage)?.exact == self.exact,
+            self.mode.snapshot(key)?.exact == self.exact,
             "inputs changed during mutation testing; discarding results"
         );
         let mut results = std::mem::take(&mut self.store.outcomes);
@@ -102,17 +123,18 @@ impl Cache {
         self.store.outcomes = results;
         let mut tmp = tempfile::NamedTempFile::new_in("target/mutator")?;
         serde_json::to_writer(&mut tmp, &self.store)?;
-        tmp.persist(file(self.coverage))?;
+        tmp.persist(self.mode.file())?;
         Ok(())
     }
 
-    pub fn record(&mut self, id: &str, outcome: Outcome) {
+    pub fn record(&mut self, id: &str, outcome: Outcome, killed_by: &[String]) {
         if matches!(outcome, Outcome::CaughtMutant | Outcome::MissedMutant) {
             self.store.outcomes.insert(
                 id.into(),
                 Verdict {
                     stamp: self.store.stamp(id).into(),
                     outcome,
+                    killed_by: killed_by.to_vec(),
                 },
             );
         } else {
@@ -197,6 +219,13 @@ impl Cache {
                     Decision::Run { .. } => ("run", None),
                     _ => bail!("unexpected plan for {}", c.name),
                 };
+                let previous = self
+                    .store
+                    .outcomes
+                    .get(&c.id)
+                    .filter(|v| v.outcome == Outcome::CaughtMutant)
+                    .map(|v| v.killed_by.clone())
+                    .unwrap_or_default();
                 Ok(Row {
                     id: &c.id,
                     name: &c.name,
@@ -208,6 +237,13 @@ impl Cache {
                         .map(|e| e.tests.clone()),
                     decision,
                     outcome,
+                    killed_by: if outcome.is_some() {
+                        previous.clone()
+                    } else {
+                        vec![]
+                    },
+                    prior_killers: previous,
+                    nextest_filters: vec![],
                 })
             })
             .collect()

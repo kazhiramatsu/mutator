@@ -4,6 +4,7 @@ mod cache;
 mod changes;
 mod coverage;
 mod inputs;
+mod nextest;
 mod runner;
 
 use anyhow::{Context, Result, ensure};
@@ -55,6 +56,9 @@ struct Args {
     /// Measure individual libtest cases with LLVM to reuse unaffected results across edits.
     #[arg(long, requires = "cache_key")]
     coverage: bool,
+    /// Enable coverage and run prior killers first with cargo-nextest. Confirm survivors with cargo test.
+    #[arg(long, requires = "cache_key")]
+    nextest: bool,
     /// Parallel jobs passed to cargo-mutants.
     #[arg(short = 'j', long)]
     jobs: Option<std::num::NonZeroUsize>,
@@ -79,6 +83,12 @@ struct Row<'a> {
     name: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     covered_by: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    killed_by: Vec<String>,
+    #[serde(skip)]
+    prior_killers: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    nextest_filters: Vec<Vec<String>>,
     decision: &'static str,
     outcome: Option<Outcome>,
 }
@@ -128,9 +138,16 @@ fn execute(args: Args) -> Result<u8> {
         .iter()
         .filter(|c| changes.matches(c, mode))
         .collect();
+    let mode = if args.nextest {
+        cache::Mode::Nextest
+    } else if args.coverage {
+        cache::Mode::Coverage
+    } else {
+        cache::Mode::Workspace
+    };
     let mut cache = cache::Cache::load(
         args.cache_key.as_deref(),
-        args.coverage,
+        mode,
         args.list || selected.is_empty(),
         &candidates,
     )?;
@@ -149,27 +166,39 @@ fn execute(args: Args) -> Result<u8> {
     {
         eprintln!("full workspace: {reason}");
     }
-    if !args.list && !names.is_empty() {
-        let (exit, outcomes) = runner::run(&names, candidates.len(), args.jobs)?;
-        if !matches!(exit, 0 | 2 | 3) {
-            return Ok(exit);
-        }
-        code = exit;
-        for row in &mut rows {
-            if let Some(&value) = outcomes.get(row.name) {
-                row.outcome = Some(value);
-                cache.record(row.id, value);
-            }
-        }
-    } else if cache.measured {
-        // New test inputs still have to pass the ordinary workspace baseline.
-        if !Command::new("cargo")
+    // A filtered nextest baseline cannot detect unrelated broken tests or doctests.
+    let full_baseline = if names.is_empty() {
+        cache.measured
+    } else {
+        args.nextest && !args.list
+    };
+    if full_baseline
+        && !Command::new("cargo")
             .args(["test", "--workspace"])
             .stdout(std::io::stderr())
             .status()?
             .success()
-        {
-            return Ok(4);
+    {
+        return Ok(4);
+    }
+    if !args.list && !names.is_empty() {
+        let mut run = if args.nextest {
+            nextest::run(&mut rows, candidates.len(), args.jobs)?
+        } else {
+            runner::run(&names, candidates.len(), args.jobs, runner::Tool::Default)?
+        };
+        if !matches!(run.exit, 0 | 2 | 3) {
+            return Ok(run.exit);
+        }
+        code = run.exit;
+        for row in rows.iter_mut().filter(|r| r.outcome.is_none()) {
+            let value = run
+                .outcomes
+                .remove(row.name)
+                .context("missing mutation verdict")?;
+            row.outcome = Some(value);
+            row.killed_by = run.killers.remove(row.name).unwrap_or_default();
+            cache.record(row.id, value, &row.killed_by);
         }
     }
     if !args.list
@@ -203,6 +232,9 @@ fn execute(args: Args) -> Result<u8> {
                     row.name,
                     row.outcome.map_or(String::new(), |o| format!(" ({o:?})"))
                 );
+            }
+            if !row.killed_by.is_empty() {
+                println!("caught {} by {}", row.name, row.killed_by.join(", "));
             }
         }
         eprintln!(

@@ -37,6 +37,8 @@ The [experimental Rust core](../crates/mutator-core/README.md) implements planni
 
 [cargo mutator](../crates/cargo-mutator/README.md) uses the Rust core to select changed functions or individual spans from the cargo-mutants inventory. Mutation IDs use a function-local occurrence number and survive line moves. Test edits select the full inventory before planning. With an explicit cache key and `--coverage`, the adapter profiles individual libtest cases and fingerprints the tests reaching each function, including the other bodies each case executes. The planner can reuse a workspace verdict when that evidence stays unchanged. The adapter verifies the baseline and exact set of outcomes from cargo-mutants. Per-test coverage cannot attribute a kill to a polyproctor test unit.
 
+With `--nextest`, the runner uses a matching baseline pass and a named test failure to record a killer. A previous killer can prioritize the next run after an edit, but the verdict still needs to be revalidated. Pending mutants without a confirmed kill after filtering run against the ordinary workspace suite, including doctests. A timeout remains inconclusive. No polyproctor history is written by this adapter.
+
 ## instrument (inherited from stryker + improvements)
 
 - **Inherited**: mutation switching, self-rewriting lazy helpers, `globalThis` namespace, infinite-loop detection via hitLimit, static/perTest coverage split, automatic hoisting to the nearest placeable ancestor, `.name` preservation, equivalence reduction in `&&`/`||` contexts, reporting ignored mutants too

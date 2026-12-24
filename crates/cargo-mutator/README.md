@@ -60,8 +60,9 @@ can reuse results. Files containing explicit location or include macros, build
 scripts and unparseable inputs use their bytes. The cache includes the key, rustc
 and cargo-mutants versions, tracked and non-ignored untracked workspace files
 and Cargo.lock. Caching requires Git and does not support symlinks or submodules.
-The two modes use separate files under `target/mutator/` named `verdicts-v2.json`
-and `coverage-v2.json`. The original position-based cache is ignored.
+The cache files under `target/mutator/` are `verdicts-v2.json` for ordinary runs,
+`coverage-v2.json` for coverage and `nextest-v1.json` for nextest. Nextest runs
+also fingerprint the runner version. The original position-based cache is ignored.
 
 Only caught and missed results from completed batches with a successful baseline
 are reusable. A missing or duplicate result, an unexpected name, an inconsistent
@@ -92,8 +93,7 @@ cargo mutator --all --coverage --cache-key local-v1 -j 2 --json
   and changes to unobserved code trigger conservative invalidation. A missing
   hit never justifies skipping a new mutant.
 - Selection still happens first. Use `--all` to consider callers outside a diff.
-  The tests for each pending mutant still run across the workspace. Coverage
-  cannot identify which individual test killed a mutant for polyproctor.
+  With `--coverage` alone each pending mutant runs the workspace tests.
 - `--list` never collects coverage. When `coveragePending` is true the preview
   assumes no reuse until the next execution measures the new inputs.
 
@@ -102,6 +102,36 @@ excludes doctests and cannot predict paths reached only under mutation. Custom
 harnesses, shared state, build configurations that differ between profiling and
 execution, or location-sensitive behavior can invalidate these assumptions.
 Run an uncached full check before relying on the result.
+
+## Prioritize tests with nextest
+
+`--nextest` enables coverage and requires a cache key. Use the LLVM setup above
+and install cargo-nextest. CI exercises this combination with cargo-mutants 27.1.0.
+
+```sh
+cargo install cargo-nextest --locked --version 0.9.138
+cargo mutator --all --nextest --cache-key local-v1 -j 2 --json
+```
+
+The ordinary workspace baseline runs before testing pending mutants. The adapter
+matches source paths and test targets to the [nextest inventory](https://nexte.st/docs/machine-readable/list/).
+It groups mutants with identical [binary and test filters](https://nexte.st/docs/filtersets/reference/).
+For each mutant it first tries any previous killers still covering the function,
+then the remaining covering tests if necessary.
+
+- `nextestFilters` records the groups requested for a mutant in order. `run`
+  counts distinct mutants, even if they need multiple attempts.
+- `killedBy` records only tests that passed the unmutated baseline and failed
+  in a verified nextest test failure for that mutant. Reused outcomes retain
+  their evidence. The list can be incomplete because a successful group stops
+  the search. The adapter uses experimental libtest JSON output with retries
+  disabled. Each group runs to completion.
+- A filtered pass, an ambiguous test identity or missing failure evidence sends
+  the mutant to an ordinary workspace run with cargo test. This includes
+  doctests. A catch there has no named killer. Timeouts remain timeouts.
+
+Each distinct filter group can require a fresh build and baseline. Projects
+with many small groups or frequent survivors may take longer with this option.
 
 ## Output and exit status
 

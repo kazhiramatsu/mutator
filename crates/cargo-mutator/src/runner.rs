@@ -1,4 +1,4 @@
-use crate::read;
+use crate::{nextest, read};
 use anyhow::{Context, Result, bail, ensure};
 use mutator_core::diff::Range;
 use serde::{Deserialize, Serialize};
@@ -6,6 +6,7 @@ use std::{
     collections::{HashMap, HashSet},
     fs,
     num::NonZeroUsize,
+    path::{Path, PathBuf},
     process::Command,
 };
 
@@ -147,23 +148,51 @@ struct Outcomes {
     outcomes: Vec<Record>,
 }
 #[derive(Deserialize)]
-struct Record {
-    scenario: Scenario,
-    summary: String,
+pub struct Record {
+    pub scenario: Scenario,
+    pub summary: String,
+    log_path: Option<PathBuf>,
+    #[serde(default)]
+    phase_results: Vec<Phase>,
 }
+
 #[derive(Deserialize)]
-enum Scenario {
+struct Phase {
+    phase: String,
+    process_status: serde_json::Value,
+}
+
+impl Record {
+    pub fn log(&self, dir: &Path) -> Option<String> {
+        let path = self.log_path.as_ref()?;
+        if path.parent() != Some(Path::new("log")) {
+            return None;
+        }
+        fs::read_to_string(dir.join(path)).ok()
+    }
+    pub fn test_failed_with(&self, code: i32) -> bool {
+        self.phase_results
+            .iter()
+            .any(|p| p.phase == "Test" && p.process_status["Failure"] == code)
+    }
+}
+
+#[derive(Deserialize)]
+pub enum Scenario {
     Baseline,
     Mutant { name: String },
 }
 
-fn checked_results(text: &str, expected: &[&str], exit: u8) -> Result<HashMap<String, Outcome>> {
-    let records: Outcomes = serde_json::from_str(text)?;
+fn checked_results(
+    records: &[Record],
+    expected: &[&str],
+    exit: u8,
+) -> Result<HashMap<String, Outcome>> {
     let mut baseline = false;
     let mut rows = HashMap::new();
     let names: HashSet<_> = expected.iter().copied().collect();
-    for record in records.outcomes {
-        match record.scenario {
+    for record in records {
+        match &record.scenario {
             Scenario::Baseline => {
                 ensure!(!baseline && record.summary == "Success", "invalid baseline");
                 baseline = true;
@@ -178,7 +207,7 @@ fn checked_results(text: &str, expected: &[&str], exit: u8) -> Result<HashMap<St
                     other => bail!("unsupported outcome {other} for {name}"),
                 };
                 ensure!(
-                    rows.insert(name, outcome).is_none(),
+                    rows.insert(name.clone(), outcome).is_none(),
                     "duplicate mutant result"
                 );
             }
@@ -206,13 +235,26 @@ fn checked_results(text: &str, expected: &[&str], exit: u8) -> Result<HashMap<St
     Ok(rows)
 }
 
+pub enum Tool<'a> {
+    Default,
+    Cargo,
+    Nextest(&'a nextest::Filter),
+}
+
+#[derive(Default)]
+pub struct Run {
+    pub exit: u8,
+    pub outcomes: HashMap<String, Outcome>,
+    pub killers: HashMap<String, Vec<String>>,
+}
+
 pub fn run(
     names: &[&str],
     total: usize,
     jobs: Option<NonZeroUsize>,
-) -> Result<(u8, HashMap<String, Outcome>)> {
-    let mut results = HashMap::new();
-    let mut exit = 0;
+    tool: Tool<'_>,
+) -> Result<Run> {
+    let mut run = Run::default();
     // A missing output file must never be mistaken for a previous run's verdicts.
     fs::create_dir_all("target/mutator")?;
     let run_dir = tempfile::Builder::new()
@@ -257,6 +299,13 @@ pub fn run(
             );
         }
         let mut cmd = command(filter.as_deref());
+        match tool {
+            Tool::Default => (),
+            Tool::Cargo => {
+                cmd.arg("--test-tool=cargo");
+            }
+            Tool::Nextest(selection) => selection.configure(&mut cmd),
+        }
         batch += 1;
         let dir = run_dir.join(format!("batch-{batch}"));
         fs::create_dir(&dir)?;
@@ -272,13 +321,22 @@ pub fn run(
             .and_then(|c| u8::try_from(c).ok())
             .unwrap_or(1);
         if !matches!(code, 0 | 2 | 3) {
-            return Ok((code, HashMap::new()));
+            return Ok(Run {
+                exit: code,
+                ..Run::default()
+            });
         }
-        exit = exit.max(code);
-        let text = fs::read_to_string(dir.join("mutants.out/outcomes.json"))?;
-        results.extend(checked_results(&text, requested, code)?);
+        run.exit = run.exit.max(code);
+        let output = dir.join("mutants.out");
+        let text = fs::read_to_string(output.join("outcomes.json"))?;
+        let records = serde_json::from_str::<Outcomes>(&text)?.outcomes;
+        run.outcomes
+            .extend(checked_results(&records, requested, code)?);
+        if let Tool::Nextest(selection) = tool {
+            run.killers.extend(selection.attribution(&output, &records));
+        }
     }
-    Ok((exit, results))
+    Ok(run)
 }
 
 #[cfg(test)]
@@ -327,8 +385,8 @@ mod tests {
             json!([baseline, {"scenario":{"Mutant":{"name":"a"}},"summary":"Unknown"}]),
         ];
         for records in invalid {
-            let text = json!({"outcomes":records}).to_string();
-            assert!(checked_results(&text, &["a"], 0).is_err(), "{text}");
+            let records = serde_json::from_value::<Vec<Record>>(records).unwrap();
+            assert!(checked_results(&records, &["a"], 0).is_err());
         }
     }
 
@@ -342,8 +400,9 @@ mod tests {
         ]})
         .to_string();
         let names = &["a", "b", "c"];
-        assert!(checked_results(&text, names, 2).is_err());
-        let results = checked_results(&text, names, 3).unwrap();
+        let records = serde_json::from_str::<Outcomes>(&text).unwrap().outcomes;
+        assert!(checked_results(&records, names, 2).is_err());
+        let results = checked_results(&records, names, 3).unwrap();
         assert_eq!(results["a"], Outcome::Timeout);
         assert_eq!(results["b"], Outcome::MissedMutant);
         assert_eq!(results["c"], Outcome::Unviable);
