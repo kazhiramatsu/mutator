@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 // Use the PHP parser installed with Infection. The native report supplies
 // start lines; a method may contain several independent operators.
+use PhpParser\Node\Expr\ArrowFunction;
+use PhpParser\Node\Expr\Closure;
 use PhpParser\Node\Stmt\ClassMethod;
 use PhpParser\Node\Stmt\Function_;
 use PhpParser\NodeFinder;
@@ -13,7 +15,10 @@ require getcwd() . '/vendor/autoload.php';
 function functionsIn(string $code): array
 {
     $nodes = (new ParserFactory())->createForNewestSupportedVersion()->parse($code);
-    return (new NodeFinder())->find($nodes, static fn($n) => $n instanceof ClassMethod || $n instanceof Function_);
+    return (new NodeFinder())->find($nodes, static fn($n) =>
+        $n instanceof ClassMethod || $n instanceof Function_ ||
+        $n instanceof Closure || $n instanceof ArrowFunction
+    );
 }
 
 [$script, $input, $output, $mode] = $argv;

@@ -195,6 +195,7 @@ fn infection_with_phpunit_coverage() {
         ],
         0,
     );
+    check_callback_scopes(root);
     fs::write(
         root.join("infection.json"),
         r#"{"source":{"directories":["src"]},"mutators":{"@default":true}}"#,
@@ -279,4 +280,51 @@ final class CalcTest extends PHPUnit\Framework\TestCase {
             assert_eq!(results[id], expected, "{id}");
         }
     }
+}
+
+// Infection's default mutators can skip top-level callbacks entirely. Supply
+// their source spans directly to the bridge using the real PHP parser.
+#[cfg(feature = "php-e2e")]
+fn check_callback_scopes(root: &Path) {
+    use serde_json::json;
+    let php = r#"<?php
+$inc = function (int $x) {
+    $y = $x + 1;
+    return $y * 2;
+};
+$dec = fn(int $x) =>
+    ($x - 1)
+    * 2;
+"#;
+    let path = root.join("callbacks.php");
+    fs::write(&path, php).unwrap();
+    let site = |line: u32| {
+        json!({"id":line.to_string(),"mutator":{
+            "mutatorName":"Integer","originalFilePath":path.canonicalize().unwrap(),
+            "originalSourceCode":php, "originalStartLine":line
+        }})
+    };
+    let report = json!({
+        "stats":{"totalMutantsCount":2, "escapedCount":2, "notCoveredCount":0, "killedCount":0,
+            "timeOutCount":0,"syntaxErrorCount":0,"killedByStaticAnalysisCount":0,
+            "ignoredCount":0,"skippedCount":0,"errorCount":0},
+        "escaped":[site(3),site(7)],"errored":[],"uncovered":[],"killed":[],"timeouted":[],
+        "syntaxErrors":[],"killedByStaticAnalysis":[],"ignored":[]
+    });
+    fs::write(root.join("callbacks.json"), report.to_string()).unwrap();
+    command(
+        root,
+        "php",
+        &[
+            concat!(env!("CARGO_MANIFEST_DIR"), "/src/infection_bridge.php"),
+            "callbacks.json",
+            "records.json",
+            "discover",
+        ],
+        0,
+    );
+    let records: Value =
+        serde_json::from_slice(&fs::read(root.join("records.json")).unwrap()).unwrap();
+    assert_eq!(records[0]["scope"], json!([2, 5]));
+    assert_eq!(records[1]["scope"], json!([6, 8]));
 }
