@@ -29,6 +29,15 @@ jobs:
           php -l crates/script-mutator/src/infection_bridge.php
           cargo test --locked -p script-mutator --all-features --test adapters
 
+      - uses: actions/setup-java@v6
+        with:
+          java-version: '21'
+          distribution: temurin
+      - name: Compare external adapter verdicts with PIT
+        run: |
+          cargo build --locked -p script-mutator --bin mutator-exec
+          python3 -B adapters/test_pitest.py target/debug/mutator-exec
+
   rust-planner:
     runs-on: ubuntu-latest
     permissions:

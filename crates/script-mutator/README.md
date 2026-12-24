@@ -2,7 +2,7 @@
 
 These experimental commands select mutations with the Rust planner and run
 the project's existing mutation tools. Each command operates on one project.
-Build from the mutator repository and put both binaries on your path.
+Build from the mutator repository and put the binaries on your path. The same crate provides [mutator-exec for external adapters](../mutator-adapter/README.md).
 
 ```sh
 cargo build --release --locked -p script-mutator

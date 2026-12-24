@@ -32,3 +32,8 @@ python-e2e:
 php-e2e:
     php -l crates/script-mutator/src/infection_bridge.php
     cargo test -p script-mutator --locked --features php-e2e --test adapters
+
+# Requires Java 21, Maven and Python 3. Runs PIT in a temporary single-module project.
+pitest-e2e:
+    cargo build --locked -p script-mutator --bin mutator-exec
+    python3 -B adapters/test_pitest.py target/debug/mutator-exec
