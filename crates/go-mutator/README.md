@@ -1,13 +1,14 @@
 # go-mutator
 
 Run mutation tests on changed Go functions. This experimental CLI shares its
-Git diff selection, mutation IDs, reuse planner and report format with
+Git diff selection, reuse planner and report format with
 [cargo mutator](../cargo-mutator/README.md). It runs one Go module at a time.
 
 ## Try it
 
 Build from this repository using the pinned Rust toolchain. Install Go on your
-path. The tests use only the Go standard library. CI targets Go 1.25.
+path. The built-in runner uses only the Go standard library. CI tests it on
+Go 1.25 and the optional Gremlins runner on Go 1.27.
 
 ```sh
 cargo build --release --locked -p go-mutator
@@ -22,8 +23,8 @@ go-mutator --since origin/main --switch --json
 go-mutator --all --switch --cache-key local-v1
 ```
 
-The CLI finds the module root with `go env GOMOD`. It runs an embedded Go
-helper with `go run`, uses `go list ./...` to select buildable files and parses
+The CLI finds the module root with `go env GOMOD`. The built-in runner calls
+an embedded helper with `go run`, uses `go list ./...` to select buildable files and parses
 them with `go/parser`. It skips generated files and test files. It mutates
 arithmetic, comparison, logical and bitwise operators, removes unary `!` and
 replaces simple single-return identifiers or literals with other boolean or
@@ -42,7 +43,47 @@ numeric values. Go checks the resulting types during compilation.
   process limit `-p`. `--timeout N` sets the test timeout in seconds per binary
   and defaults to 30.
 
-## Execution
+## Gremlins
+
+Use [Gremlins](https://github.com/go-gremlins/gremlins) for its mutation
+operators, including `++` and compound assignments. Install the tested version
+with Go 1.27 and put both binaries on your path.
+
+```sh
+go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.10.1
+export PATH="$(go env GOPATH)/bin:$PATH"  # use GOBIN if configured
+go-mutator --runner gremlins --since origin/main --list --json
+go-mutator --runner gremlins --since origin/main --switch --cache-key local-v1
+go-mutator --runner gremlins --all --switch --cache-key local-v1 --json
+```
+
+Gremlins supplies its own IDs and exclusions. Discovery uses a dry run with
+a header-only coverage profile and a placeholder duration so even `--list`
+can skip the coverage suite. The adapter discards discovery coverage, keeps
+only active Go sources and uses Go syntax ranges for function selection.
+
+Before a batch, the adapter checks the original suite once with
+`go test -json -count=1 ./...`. It sends only pending IDs to
+[`gremlins unleash --mutant`](https://gremlins.dev/latest/usage/commands/unleash/#mutant)
+with `--cross-package`. A named kill requires a test that passed the baseline.
+If the test binary fails without a named test, for example during `init()`,
+the adapter requires another kill with an individual edit and all dependent
+tests. Such a kill has no `killedBy` entry.
+The adapter checks the reported IDs, locations, counts and exit code before
+writing results. Gremlins thresholds do not apply to ID runs.
+
+- `--switch` enables Gremlins [mutant schemata](https://gremlins.dev/latest/usage/commands/unleash/schemata/).
+  This amortizes compilation across mutations. `-j N` sets the worker count.
+- By default each mutation runs the suites of its package and dependents.
+  Add `--test-selection` to try Gremlins' test map first. The adapter rechecks
+  `LIVED` and `NOT COVERED` with selection disabled. This can cost more when
+  many mutants survive. An unreachable mutant that passes the full suites
+  counts as missed.
+- The JSON `gremlins` object records `schemata`, `testSelection`, execution
+  `batches` (including retries) and the number of extra checks (`rechecked`).
+  A fully cached run still discovers the inventory.
+
+## Built-in execution
 
 Before testing pending mutations, the original suite must pass
 `go test -json -count=1 ./...`. Individual runs give Go an
@@ -66,8 +107,10 @@ locations or custom execution wrappers.
 ## Reuse and results
 
 `--cache-key` enables reuse in a Git checkout. Ignore `.mutator/` in Git.
-Ordinary and switched runs keep separate files there. Each package fingerprint
-includes its sources and the tests that import it directly or transitively,
+The two runners and their ordinary and switched modes keep separate files
+there. Gremlins reuse also checks the binary, configuration and test selection
+setting. Each package fingerprint includes its sources and the tests that
+import it directly or transitively,
 including external tests. A test's fingerprint covers the module sources
 reachable by its package. Other tracked and non-ignored files, Go toolchain
 settings and the cache key are global inputs. Only caught and missed verdicts
@@ -80,8 +123,8 @@ without a key for an independent run.
 `--json` prints one report with `total`, `selected`, `run`, `reused`, `missed`
 and `mutants`. A row's `killedBy` contains observed `import/path::TestName`
 identities, which can include subtests. The list may be incomplete. With
-`--switch`, `switching` counts combined build attempts, instrumented candidates,
-confirmed kills and candidates sent to individual runs.
+the built-in runner's `--switch`, `switching` counts combined build attempts,
+instrumented candidates, confirmed kills and candidates sent to individual runs.
 
 | Exit | Meaning |
 | --- | --- |

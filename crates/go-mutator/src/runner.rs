@@ -24,7 +24,7 @@ struct Event {
 
 #[derive(Default)]
 pub struct Events {
-    passed: Names,
+    pub(crate) passed: Names,
     failed: Names,
     activated: Names,
     packages: Names,

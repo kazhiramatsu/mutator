@@ -23,6 +23,7 @@ type pkg struct {
 	GoFiles, CgoFiles, TestGoFiles, XTestGoFiles []string
 	Deps, TestImports, XTestImports              []string
 	Sites                                        []site
+	Scopes                                       map[string][]span
 }
 
 type position struct {
@@ -73,6 +74,11 @@ func (p *pkg) inspect(path string) error {
 	for _, decl := range file.Decls {
 		f, ok := decl.(*ast.FuncDecl)
 		if !ok || f.Body == nil {
+			continue
+		}
+		if p.Scopes != nil {
+			fileName := filepath.ToSlash(path)
+			p.Scopes[fileName] = append(p.Scopes[fileName], span{pos(f.Pos()), pos(f.End())})
 			continue
 		}
 		name := f.Name.Name
@@ -176,6 +182,9 @@ func main() {
 			log.Fatalf("package outside module: %s", p.ImportPath)
 		}
 		p.Sites = []site{}
+		if len(os.Args) == 2 && os.Args[1] == "--scopes" {
+			p.Scopes = make(map[string][]span)
+		}
 		for _, name := range append(p.GoFiles, p.CgoFiles...) {
 			if err := p.inspect(filepath.Join(p.Dir, name)); err != nil {
 				log.Fatal(err)

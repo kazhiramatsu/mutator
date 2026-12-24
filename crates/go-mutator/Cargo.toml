@@ -18,7 +18,12 @@ tempfile = "3"
 
 [features]
 e2e = []
+gremlins-e2e = []
 
 [[test]]
 name = "go"
 required-features = ["e2e"]
+
+[[test]]
+name = "gremlins"
+required-features = ["gremlins-e2e"]

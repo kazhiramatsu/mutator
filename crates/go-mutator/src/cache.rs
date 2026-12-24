@@ -1,6 +1,6 @@
 //! Fingerprint each package with the test packages that can import it.
 //! Any non-Go input stays global. Only complete batches can update the cache.
-use crate::{Args, inventory::Inventory};
+use crate::{Args, gremlins::Backend, inventory::Inventory};
 use anyhow::{Result, ensure};
 use mutator_runner::{Language, Outcome, Row, Verdict, digest, read, workspace_files};
 use serde::{Deserialize, Serialize};
@@ -13,7 +13,12 @@ use std::{
 
 type Hashes = BTreeMap<String, String>;
 
-fn snapshot(inv: &Inventory, key: &str, args: &Args) -> Result<(String, Hashes)> {
+fn snapshot(
+    inv: &Inventory,
+    key: &str,
+    args: &Args,
+    backend: Option<&Backend>,
+) -> Result<(String, Hashes)> {
     let env = read(Command::new("go").args([
         "env",
         "-json",
@@ -62,7 +67,10 @@ fn snapshot(inv: &Inventory, key: &str, args: &Args) -> Result<(String, Hashes)>
             extra.insert(file.clone(), hash(&file)?);
         }
     }
-    let global = digest(&("go-v1", key, args.switch, args.timeout.get(), env, extra));
+    let mut global = digest(&("go-v1", key, args.switch, args.timeout.get(), env, extra));
+    if let Some(backend) = backend {
+        global = digest(&(global, backend.fingerprint()?, args.test_selection));
+    }
     let mut suites = BTreeMap::<&String, Hashes>::new();
     for (name, p) in inv
         .packages
@@ -101,12 +109,18 @@ pub struct Cache {
 }
 
 impl Cache {
-    pub fn load(inv: &Inventory, args: &Args) -> Result<Self> {
+    pub fn load(inv: &Inventory, args: &Args, backend: Option<&Backend>) -> Result<Self> {
         let Some(key) = &args.cache_key else {
             return Ok(Self::default());
         };
-        let (exact, stamps) = snapshot(inv, key, args)?;
-        let path = Path::new(".mutator").join(if args.switch {
+        let (exact, stamps) = snapshot(inv, key, args, backend)?;
+        let path = Path::new(".mutator").join(if backend.is_some() {
+            if args.switch {
+                "go-gremlins-switch-v1.json"
+            } else {
+                "go-gremlins-v1.json"
+            }
+        } else if args.switch {
             "go-switch-v1.json"
         } else {
             "go-v1.json"
@@ -132,12 +146,18 @@ impl Cache {
         self.stamps.get(package).map_or("", String::as_str)
     }
 
-    pub fn save(&mut self, inv: &Inventory, args: &Args, rows: &[Row<'_>]) -> Result<()> {
+    pub fn save(
+        &mut self,
+        inv: &Inventory,
+        args: &Args,
+        rows: &[Row<'_>],
+        backend: Option<&Backend>,
+    ) -> Result<()> {
         let Some(key) = &args.cache_key else {
             return Ok(());
         };
         ensure!(
-            snapshot(inv, key, args)?.0 == self.exact,
+            snapshot(inv, key, args, backend)?.0 == self.exact,
             "inputs changed during mutation testing; discarding results"
         );
         let stamps: BTreeMap<_, _> = inv

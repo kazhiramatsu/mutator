@@ -1,5 +1,5 @@
 use anyhow::{Result, ensure};
-use mutator_runner::{Candidate, identify, read};
+use mutator_runner::{Candidate, Span, identify, read};
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -40,7 +40,9 @@ pub struct Package {
     test_imports: Option<Vec<String>>,
     #[serde(rename = "XTestImports")]
     xtest_imports: Option<Vec<String>>,
+    #[serde(default)]
     sites: Vec<Site>,
+    pub scopes: Option<BTreeMap<String, Vec<Span>>>,
 }
 
 impl Package {
@@ -63,16 +65,35 @@ pub struct Inventory {
 }
 
 impl Inventory {
-    pub fn load() -> Result<Self> {
-        let dir = tempfile::tempdir()?;
-        let helper = dir.path().join("inventory.go");
-        fs::write(&helper, include_str!("inventory.go"))?;
-        let text = read(Command::new("go").arg("run").arg(helper))?;
+    pub fn load(args: &crate::Args) -> Result<Self> {
+        let external = args.runner == crate::Runner::Gremlins;
+        let text = if external && args.all {
+            // No diff ranges to match. Skip compiling the AST helper.
+            read(Command::new("go").args(["list", "-json", "./..."]))?
+        } else {
+            let dir = tempfile::tempdir()?;
+            let helper = dir.path().join("inventory.go");
+            fs::write(&helper, include_str!("inventory.go"))?;
+            let mut cmd = Command::new("go");
+            // Keep the random temporary path out of Go's build cache key.
+            cmd.args(["run", "-trimpath"]).arg(helper);
+            if external {
+                cmd.arg("--scopes");
+            }
+            read(&mut cmd)?
+        };
+        let root = std::env::current_dir()?;
         let mut candidates = Vec::new();
         let mut edits = BTreeMap::new();
         let mut packages = BTreeMap::new();
-        for line in text.lines() {
-            let mut pkg: Package = serde_json::from_str(line)?;
+        for value in serde_json::Deserializer::from_str(&text).into_iter::<Package>() {
+            let mut pkg = value?;
+            if pkg.dir.is_absolute() {
+                pkg.dir = pkg.dir.strip_prefix(&root)?.to_owned();
+                if pkg.dir.as_os_str().is_empty() {
+                    pkg.dir = ".".into();
+                }
+            }
             for site in pkg.sites.drain(..) {
                 ensure!(
                     edits

@@ -19,3 +19,7 @@ go-e2e:
     test -z "$(gofmt -l crates/go-mutator/src/inventory.go)"
     go vet crates/go-mutator/src/inventory.go
     cargo test -p go-mutator --locked --features e2e --test go
+
+# Compare incremental Gremlins execution against its unfiltered mutant runs.
+gremlins-e2e:
+    cargo test -p go-mutator --locked --features gremlins-e2e --test gremlins

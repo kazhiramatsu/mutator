@@ -18,7 +18,7 @@ Work on the [experimental Rust core](crates/mutator-core/README.md) with the pin
 
 For [cargo mutator](crates/cargo-mutator/README.md), install cargo-mutants 27.1.0, cargo-nextest 0.9.138 and matching LLVM tools (`rustup component add llvm-tools-preview`), then run `just cargo-e2e`. It compares selection with `cargo mutants --in-diff` and checks reuse, detection by individual tests, switched versus ordinary verdicts and fallback to doctests in temporary Git workspaces.
 
-For [go-mutator](crates/go-mutator/README.md), install Go and run `just go-e2e`. This checks the embedded Go inventory helper and compares isolated and switched mutations in temporary modules. Run both adapter suites after changes to `crates/mutator-runner`.
+For [go-mutator](crates/go-mutator/README.md), install Go and run `just go-e2e`. This checks the embedded Go inventory helper and compares isolated and switched mutations in temporary modules. With Go 1.27 and Gremlins v0.10.1 on PATH, run `just gremlins-e2e` to compare incremental execution with Gremlins' full package suites. Run all adapter suites after changes to `crates/mutator-runner`.
 
 ## Publish a patch release
 
