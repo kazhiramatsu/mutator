@@ -210,6 +210,18 @@ impl Adapter for Go {
 }
 
 fn main() -> ExitCode {
+    if env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == runner::GUARD)
+    {
+        return match runner::guard() {
+            Ok(code) => ExitCode::from(code),
+            Err(e) => {
+                eprintln!("go-mutator: {e:#}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let args = match Args::try_parse() {
         Ok(args) => args,
         Err(e) if e.exit_code() == 0 => e.exit(),

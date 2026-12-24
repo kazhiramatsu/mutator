@@ -13,8 +13,28 @@ pub const LANGUAGE: Language<'static> = Language {
                     "go.mod" | "go.sum" | "go.work" | "go.work.sum" | "testdata" | "vendor"
                 )
             })
-            || path.ends_with(".s")
-            || path.ends_with(".c")
-            || path.ends_with(".h")
+            || matches!(
+                path.rsplit_once('.').map(|(_, ext)| ext),
+                Some(
+                    "s" | "S"
+                        | "sx"
+                        | "c"
+                        | "cc"
+                        | "cpp"
+                        | "cxx"
+                        | "m"
+                        | "h"
+                        | "hh"
+                        | "hpp"
+                        | "hxx"
+                        | "f"
+                        | "F"
+                        | "for"
+                        | "f90"
+                        | "swig"
+                        | "swigcxx"
+                        | "syso"
+                )
+            )
     },
 };

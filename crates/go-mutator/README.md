@@ -34,14 +34,16 @@ numeric values. Go checks the resulting types during compilation.
   merge base with HEAD. Include staged, unstaged and non-ignored new files.
 - `--scope function` selects the enclosing function or method. `--scope node`
   selects changed mutation lines. Deletions also consider adjacent lines.
-- `--diff FILE` reads a unified diff from the invocation directory. Source paths
-  in the patch must be module-relative. The new-side Go lines must match disk.
-- Changes to tests, module files, testdata and edits outside known mutation
-  scopes select the full inventory. Use `--all` to include callers outside the
-  diff or after changes to embedded data or other external inputs.
+- `--diff FILE` reads a unified diff from the invocation directory. Paths must
+  be module-relative. New-side lines for Go files and build inputs must match disk.
+- Changes to tests, module files, native build inputs, testdata and edits
+  outside known mutation scopes select the full inventory. Use `--all` to
+  include callers outside the diff or after changes to embedded data or
+  other external inputs.
 - `--list` discovers and plans without running the tests. `-j N` sets Go's
   process limit `-p`. `--timeout N` sets the test timeout in seconds per binary
-  and defaults to 30.
+  and defaults to 30. The built-in runner includes package initialization
+  in this limit for both ordinary and switched tests.
 
 ## Gremlins
 
@@ -109,11 +111,12 @@ locations or custom execution wrappers.
 `--cache-key` enables reuse in a Git checkout. Ignore `.mutator/` in Git.
 The two runners and their ordinary and switched modes keep separate files
 there. Gremlins reuse also checks the binary, configuration and test selection
-setting. Each package fingerprint includes its sources and the tests that
-import it directly or transitively,
-including external tests. A test's fingerprint covers the module sources
-reachable by its package. Other tracked and non-ignored files, Go toolchain
-settings and the cache key are global inputs. Only caught and missed verdicts
+setting. Each package fingerprint includes its sources, local compilation
+dependencies and the tests that import it directly or transitively, even
+through external helpers. A test's fingerprint covers the module sources
+reachable by its package. File fingerprints include executable bits on Unix.
+Other tracked and non-ignored files, Go toolchain settings and the cache
+key are global inputs. Only caught and missed verdicts
 are reusable. If module inputs change but every selected verdict is reusable,
 the original suite still runs to detect unrelated failures.
 Change the key when external modules, ignored fixtures, build

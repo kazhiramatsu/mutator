@@ -38,11 +38,8 @@ fn snapshot(
     let mut tests = Hashes::new();
     let mut hash = |file: &str| -> Result<String> {
         let path = Path::new(file);
-        ensure!(
-            path.is_file() && !path.is_symlink(),
-            "unsupported input: {file}"
-        );
-        let value = blake3::hash(&fs::read(path)?).to_string();
+        let mode = mutator_runner::executable_bits(path)?;
+        let value = digest(&(mode, blake3::hash(&fs::read(path)?).to_hex().as_str()));
         files.insert(file.into(), value.clone());
         Ok(value)
     };
@@ -77,7 +74,7 @@ fn snapshot(
         .iter()
         .filter(|(_, p)| p.tests().next().is_some())
     {
-        let deps = inv.test_deps(p);
+        let deps = inv.dependencies(p, true);
         let code: BTreeMap<_, _> = deps.iter().map(|&d| (d, &sources[d])).collect();
         let suite = digest(&(&tests[name], code));
         for dep in deps {
@@ -87,9 +84,18 @@ fn snapshot(
                 .insert(name.clone(), suite.clone());
         }
     }
-    let stamps: Hashes = sources
+    let stamps: Hashes = inv
+        .packages
         .iter()
-        .map(|(pkg, source)| (pkg.clone(), digest(&(&global, source, suites.get(pkg)))))
+        .map(|(pkg, p)| {
+            // Even without a test suite, imports can change whether a mutant compiles.
+            let code: BTreeMap<_, _> = inv
+                .dependencies(p, false)
+                .into_iter()
+                .map(|d| (d, &sources[d]))
+                .collect();
+            (pkg.clone(), digest(&(&global, code, suites.get(pkg))))
+        })
         .collect();
     Ok((digest(&(global, files)), stamps))
 }

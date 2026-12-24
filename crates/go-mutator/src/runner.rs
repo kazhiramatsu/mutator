@@ -8,9 +8,38 @@ use std::{
     collections::BTreeSet,
     path::PathBuf,
     process::{Command, Output},
+    time::{Duration, Instant},
 };
 
 type Names = BTreeSet<String>;
+
+pub const GUARD: &str = "--guard-go-test";
+const DEADLINE: &str = "go-mutator: test binary deadline exceeded";
+
+// Both go test -exec and test2json can launch this wrapper. Own the actual
+// test process so a stalled init() cannot outlive a terminated event reader.
+pub fn guard() -> Result<u8> {
+    let mut args = std::env::args_os().skip(2);
+    let seconds = args.next().context("missing deadline")?;
+    let limit = Duration::from_secs(seconds.to_str().context("invalid deadline")?.parse()?);
+    let mut child = Command::new(args.next().context("missing test binary")?)
+        .args(args)
+        .spawn()?;
+    let start = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(if status.success() { 0 } else { 1 });
+        }
+        let remaining = limit.saturating_sub(start.elapsed());
+        if remaining.is_zero() {
+            child.kill()?;
+            child.wait()?;
+            eprintln!("\n{DEADLINE}");
+            return Ok(1);
+        }
+        std::thread::sleep(remaining.min(Duration::from_millis(5)));
+    }
+}
 
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
@@ -45,7 +74,9 @@ impl Events {
         for line in std::str::from_utf8(&out.stdout)?.lines() {
             let event: Event = serde_json::from_str(line).context("invalid go test event")?;
             events.unviable |= event.action == "build-fail" || !event.failed_build.is_empty();
-            if event.action == "output" && event.output.starts_with("panic: test timed out after ")
+            if event.action == "output"
+                && (event.output.starts_with("panic: test timed out after ")
+                    || event.output.trim_end() == DEADLINE)
             {
                 events.timeout = true;
             }
@@ -135,7 +166,19 @@ pub fn test(args: &Args, overlay: Option<&Overlay>) -> Result<Events> {
     if let Some(o) = overlay {
         cmd.arg("-overlay").arg(o.manifest()?);
     }
+    let exe = std::env::current_exe()?;
+    let path = exe.to_str().context("non-UTF8 executable path")?;
+    // Go splits -exec into quoted fields without invoking a shell.
+    let quote = if path.contains('\'') { '"' } else { '\'' };
+    ensure!(
+        !path.contains(quote),
+        "cannot quote executable path for go test"
+    );
     let out = cmd
+        .arg(format!(
+            "-exec={quote}{path}{quote} {GUARD} {}",
+            args.timeout
+        ))
         .args(["-json", "-count=1"])
         .arg(format!("-timeout={}s", args.timeout))
         .arg("./...")
@@ -162,7 +205,7 @@ pub struct Engine {
     binaries: Vec<Binary>,
     ids: Names,
     tool: PathBuf,
-    timeout: String,
+    timeout: std::num::NonZeroUsize,
 }
 
 impl Engine {
@@ -213,7 +256,7 @@ impl Engine {
             binaries,
             ids,
             tool: PathBuf::from(tool.trim()),
-            timeout: format!("-test.timeout={}s", args.timeout),
+            timeout: args.timeout,
         };
         let mut passed = Names::new();
         for b in &engine.binaries {
@@ -237,9 +280,12 @@ impl Engine {
         cmd.current_dir(&b.dir)
             .arg("-p")
             .arg(&b.package)
+            .arg(std::env::current_exe()?)
+            .arg(GUARD)
+            .arg(self.timeout.to_string())
             .arg(&b.path)
             .arg("-test.v=test2json")
-            .arg(&self.timeout)
+            .arg(format!("-test.timeout={}s", self.timeout))
             .env_remove("GO_MUTATOR_ACTIVE");
         if let Some(id) = id {
             cmd.env("GO_MUTATOR_ACTIVE", id);
@@ -259,21 +305,20 @@ impl Engine {
         )
     }
 
-    fn caught(&self, c: &Candidate, base: &Events) -> Option<Vec<String>> {
+    fn switched(&self, c: &Candidate, base: &Events) -> Option<(Outcome, Vec<String>)> {
         if !self.ids.contains(&c.id) {
             return None;
         }
         let mut killers = Vec::new();
         for b in &self.binaries {
             let result = self.run(b, Some(&c.id), None).ok()?;
+            if result.timeout {
+                return Some((Outcome::Timeout, vec![]));
+            }
             if result.valid() {
                 continue;
             }
-            if result.success
-                || result.timeout
-                || result.unviable
-                || !result.failed_packages.contains(&b.package)
-            {
+            if result.success || result.unviable || !result.failed_packages.contains(&b.package) {
                 return None;
             }
             let verified: Vec<_> = result
@@ -291,8 +336,10 @@ impl Engine {
                     .max_by_key(|name| name.matches('/').count())?;
                 let test = failed.strip_prefix(&format!("{}::", b.package))?;
                 let retry = self.run(b, Some(&c.id), Some(test)).ok()?;
+                if retry.timeout {
+                    return Some((Outcome::Timeout, vec![]));
+                }
                 if retry.success
-                    || retry.timeout
                     || !retry.failed_packages.contains(&b.package)
                     || !retry.failed.contains(failed)
                     || !retry.activated.contains(failed)
@@ -304,7 +351,7 @@ impl Engine {
                 killers.extend(verified);
             }
         }
-        (!killers.is_empty()).then_some(killers)
+        (!killers.is_empty()).then_some((Outcome::CaughtMutant, killers))
     }
 }
 
@@ -325,11 +372,13 @@ pub fn evaluate(
     });
     let mut results = Vec::new();
     for &c in pending {
-        if let Some(killers) = engine.as_ref().and_then(|engine| engine.caught(c, base)) {
-            if let Some(s) = stats {
+        if let Some(result) = engine.as_ref().and_then(|engine| engine.switched(c, base)) {
+            if result.0 == Outcome::CaughtMutant
+                && let Some(s) = stats
+            {
                 s.confirmed += 1;
             }
-            results.push((Outcome::CaughtMutant, killers));
+            results.push(result);
         } else {
             if let Some(s) = stats {
                 s.fallback += 1;

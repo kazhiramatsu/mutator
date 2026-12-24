@@ -170,7 +170,7 @@ fn build_failure_and_timeout_are_not_kills_or_reusable() {
         "package bad\nimport \"testing\"\nfunc TestLoop(t *testing.T) {for Keep(1) {}}\n",
     )
     .unwrap();
-    let args = &["--all", "--switch", "--timeout", "1", "--cache-key", "v1"];
+    let args = &["--all", "--switch", "--timeout", "3", "--cache-key", "v1"];
     let report = run(root, args, 3);
     assert_eq!(report["switching"]["fallback"], 2);
     assert_eq!(report["mutants"][0]["outcome"], "Unviable");
@@ -259,4 +259,118 @@ fn new_unrelated_broken_test_blocks_full_cache_replay() {
         1
     );
     run(root, args, 4);
+}
+
+#[test]
+fn external_test_imports_invalidate_local_verdicts() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("app");
+    let helper = dir.path().join("helper");
+    for p in [root.join("a"), root.join("b"), helper.clone()] {
+        fs::create_dir_all(p).unwrap();
+    }
+    git(&root, &["init", "-q"]);
+    fs::write(
+        root.join("go.mod"),
+        "module demo.local/app\n\ngo 1.23\n\
+         require demo.local/helper v0.0.0\nreplace demo.local/helper => ../helper\n",
+    )
+    .unwrap();
+    fs::write(
+        helper.join("go.mod"),
+        "module demo.local/helper\n\ngo 1.23\n",
+    )
+    .unwrap();
+    fs::write(
+        helper.join("helper.go"),
+        "package helper\nimport \"demo.local/app/a\"\nfunc Check() int { return a.Add(1) }\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("a/a.go"),
+        "package a\nfunc Add(x int) int {return x+1}\n",
+    )
+    .unwrap();
+    fs::write(root.join("b/b.go"), "package b\n").unwrap();
+    let test = root.join("b/b_test.go");
+    let body = "package b_test\nimport (\"testing\"; \"demo.local/helper\")\nfunc TestVia(t *testing.T){if helper.Check() != 2 {t.Fatal()}}\n";
+    fs::write(&test, body).unwrap();
+    let args = &["--all", "--cache-key", "v1"];
+    assert_eq!(run(&root, args, 0)["mutants"][0]["outcome"], "CaughtMutant");
+    fs::write(&test, body.replace("!= 2", "< 0")).unwrap();
+    assert_eq!(run(&root, args, 2)["mutants"][0]["outcome"], "MissedMutant");
+}
+
+#[test]
+fn untested_packages_depend_on_imported_constants() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q"]);
+    fs::create_dir(root.join("b")).unwrap();
+    fs::write(root.join("go.mod"), "module demo.local/app\n\ngo 1.23\n").unwrap();
+    fs::write(
+        root.join("a.go"),
+        "package a\nimport \"demo.local/app/b\"\nfunc F(){ _ = b.X + b.X }\n",
+    )
+    .unwrap();
+    let src = root.join("b/b.go");
+    fs::write(&src, "package b\nconst X=1\n").unwrap();
+    let args = &["--all", "--cache-key", "v1"];
+    assert_eq!(run(root, args, 2)["mutants"][0]["outcome"], "MissedMutant");
+    fs::write(&src, "package b\nconst X=\"x\"\n").unwrap();
+    assert_eq!(run(root, args, 0)["mutants"][0]["outcome"], "Unviable");
+}
+
+#[test]
+fn initialization_counts_towards_each_binary_deadline() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("go.mod"), "module demo.local/init\n\ngo 1.23\n").unwrap();
+    fs::write(
+        root.join("init.go"),
+        "package slow\nimport \"time\"\nfunc init(){if 1 != 1 {time.Sleep(4000000000)}}\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("init_test.go"),
+        "package slow\nimport \"testing\"\nfunc TestOK(t *testing.T){}\n",
+    )
+    .unwrap();
+    for mode in [&["--switch"][..], &[]] {
+        let args = [&["--all", "--timeout", "3"][..], mode].concat();
+        let report = run(root, &args, 3);
+        if !mode.is_empty() {
+            assert_eq!(report["switching"]["instrumented"], 1);
+            assert_eq!(report["switching"]["fallback"], 0);
+        }
+        assert_eq!(report["mutants"][0]["outcome"], "Timeout");
+    }
+}
+
+#[test]
+fn native_input_changes_select_the_module() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("go.mod"), "module demo.local/native\n\ngo 1.23\n").unwrap();
+    fs::write(
+        root.join("a.go"),
+        "package a\nfunc F(x int) int {return x+1}\n",
+    )
+    .unwrap();
+    fs::create_dir(root.join("native")).unwrap();
+    fs::write(root.join("native/f.cpp"), "int f(){return 1;}\n").unwrap();
+    let patch = root.join("edit.diff");
+    let args = &["--list", "--diff", "edit.diff"];
+    fs::write(
+        &patch,
+        "--- a/native/f.cpp\n+++ b/native/f.cpp\n@@ -1 +1 @@\n-int f(){return 0;}\n+int f(){return 1;}\n",
+    )
+    .unwrap();
+    assert_eq!(run(root, args, 0)["selected"], 1);
+    fs::write(
+        &patch,
+        "--- a/go.mod\n+++ b/go.mod\n@@ -1 +1 @@\n-module old\n+module stale\n",
+    )
+    .unwrap();
+    run(root, args, 5);
 }

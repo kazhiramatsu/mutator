@@ -21,7 +21,7 @@ import (
 type pkg struct {
 	Dir, ImportPath, Name                        string
 	GoFiles, CgoFiles, TestGoFiles, XTestGoFiles []string
-	Deps, TestImports, XTestImports              []string
+	Deps                                         []string
 	Sites                                        []site
 	Scopes                                       map[string][]span
 }

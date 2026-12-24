@@ -37,9 +37,8 @@ pub struct Package {
     #[serde(rename = "XTestGoFiles")]
     pub xtest_go_files: Option<Vec<String>>,
     deps: Option<Vec<String>>,
-    test_imports: Option<Vec<String>>,
-    #[serde(rename = "XTestImports")]
-    xtest_imports: Option<Vec<String>>,
+    #[serde(skip)]
+    test_deps: BTreeSet<String>,
     #[serde(default)]
     sites: Vec<Site>,
     pub scopes: Option<BTreeMap<String, Vec<Span>>>,
@@ -106,6 +105,35 @@ impl Inventory {
             packages.insert(pkg.import_path.clone(), pkg);
         }
         ensure!(!packages.is_empty(), "go list ./... found no packages");
+        if args.cache_key.is_some() && packages.values().any(|p| p.tests().next().is_some()) {
+            // Go resolves the full import graph for both internal and external
+            // tests, including paths through packages outside this module.
+            #[derive(Deserialize)]
+            #[serde(rename_all = "PascalCase")]
+            struct Variant {
+                for_test: Option<String>,
+                deps: Option<Vec<String>>,
+            }
+            let variants =
+                read(Command::new("go").args(["list", "-test", "-json=ForTest,Deps", "./..."]))?;
+            for variant in serde_json::Deserializer::from_str(&variants).into_iter::<Variant>() {
+                let variant = variant?;
+                let Some(name) = variant.for_test else {
+                    continue;
+                };
+                for mut path in variant.deps.into_iter().flatten() {
+                    // A dependency recompiled for tests is named "pkg [suite.test]".
+                    if let Some(at) = path.find(" [") {
+                        path.truncate(at);
+                    }
+                    if packages.contains_key(&path)
+                        && let Some(pkg) = packages.get_mut(&name)
+                    {
+                        pkg.test_deps.insert(path);
+                    }
+                }
+            }
+        }
         identify(&mut candidates)?;
         Ok(Self {
             candidates,
@@ -114,22 +142,13 @@ impl Inventory {
         })
     }
 
-    // Deps is transitive for the library. Include dependencies imported
-    // exclusively by internal and external tests as well.
-    pub fn test_deps<'a>(&'a self, pkg: &'a Package) -> BTreeSet<&'a String> {
-        let mut deps = BTreeSet::new();
-        for name in std::iter::once(&pkg.import_path)
-            .chain(pkg.test_imports.iter().chain(&pkg.xtest_imports).flatten())
-        {
-            if let Some(p) = self.packages.get(name) {
-                deps.insert(name);
-                deps.extend(
-                    p.deps
-                        .iter()
-                        .flatten()
-                        .filter(|d| self.packages.contains_key(*d)),
-                );
-            }
+    pub fn dependencies<'a>(&'a self, pkg: &'a Package, with_tests: bool) -> BTreeSet<&'a String> {
+        let mut deps: BTreeSet<_> = std::iter::once(&pkg.import_path)
+            .chain(pkg.deps.iter().flatten())
+            .filter(|path| self.packages.contains_key(*path))
+            .collect();
+        if with_tests {
+            deps.extend(&pkg.test_deps);
         }
         deps
     }
