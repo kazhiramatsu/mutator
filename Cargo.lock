@@ -369,6 +369,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "script-mutator"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "clap",
+ "mutator-core",
+ "mutator-runner",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "serde"
 version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"

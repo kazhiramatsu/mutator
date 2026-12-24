@@ -45,6 +45,8 @@ The [Go adapter](../crates/go-mutator/README.md) shares Git diff validation, sou
 
 With `--runner gremlins`, the Go adapter uses Gremlins' IDs and execution engine. It maps the active sites to Go functions, checks the original suite once and batches only pending IDs. `--switch` enables Gremlins schemata. With `--test-selection`, survivors and uncovered sites run again with the complete dependent package suites. The adapter matches named failures against the passing baseline and validates every requested ID before caching verdicts separately from the built-in runner.
 
+The [Python and PHP adapters](../crates/script-mutator/README.md) share a driver for native IDs, source ranges, baseline checks and exact workspace reuse. Python generates mutations in an isolated directory with mutmut. PHP uses a single PHPUnit coverage report for both Infection discovery and execution. The driver accepts a batch only when every ID and source location matches the plan. The verdicts describe the suite as a whole and carry no test-level attribution.
+
 ## instrument (inherited from stryker + improvements)
 
 - **Inherited**: mutation switching, self-rewriting lazy helpers, `globalThis` namespace, infinite-loop detection via hitLimit, static/perTest coverage split, automatic hoisting to the nearest placeable ancestor, `.name` preservation, equivalence reduction in `&&`/`||` contexts, reporting ignored mutants too

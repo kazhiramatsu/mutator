@@ -20,6 +20,8 @@ For [cargo mutator](crates/cargo-mutator/README.md), install cargo-mutants 27.1.
 
 For [go-mutator](crates/go-mutator/README.md), install Go and run `just go-e2e`. This checks the embedded Go inventory helper and compares isolated and switched mutations in temporary modules. With Go 1.27 and Gremlins v0.10.1 on PATH, run `just gremlins-e2e` to compare incremental execution with Gremlins' full package suites. Run all adapter suites after changes to `crates/mutator-runner`.
 
+For the [Python and PHP adapters](crates/script-mutator/README.md), run `just python-e2e` with mutmut 3.10.0 and pytest on Python 3.13. Run `just php-e2e` with PHP 8.4, Xdebug or PCOV and Composer. The latter installs Infection and PHPUnit in a temporary project. Both tests compare IDs and outcomes with a direct run of the corresponding tool.
+
 ## Publish a patch release
 
 1. Set the same version in all eight `packages/*/package.json` files. Add `.github/releases/v<version>.md` with an upgrade example, cache migration details, and known limitations when relevant.

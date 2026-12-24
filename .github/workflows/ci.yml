@@ -9,6 +9,26 @@ jobs:
   test:
     uses: ./.github/workflows/verify.yml
 
+  script-mutators:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python3 -m pip install mutmut==3.10.0 pytest==9.2.0
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          tools: composer:v2
+          coverage: xdebug
+      - name: Compare incremental verdicts with mutmut and Infection
+        run: |
+          php -l crates/script-mutator/src/infection_bridge.php
+          cargo test --locked -p script-mutator --all-features --test adapters
+
   rust-planner:
     runs-on: ubuntu-latest
     permissions:

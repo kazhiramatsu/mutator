@@ -23,3 +23,12 @@ go-e2e:
 # Compare incremental Gremlins execution against its unfiltered mutant runs.
 gremlins-e2e:
     cargo test -p go-mutator --locked --features gremlins-e2e --test gremlins
+
+# Requires python3 with mutmut 3.10.0 and pytest.
+python-e2e:
+    cargo test -p script-mutator --locked --features python-e2e --test adapters
+
+# Requires PHP with Xdebug or PCOV and Composer. Installs the test project's dependencies.
+php-e2e:
+    php -l crates/script-mutator/src/infection_bridge.php
+    cargo test -p script-mutator --locked --features php-e2e --test adapters

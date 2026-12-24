@@ -40,28 +40,73 @@ pub(crate) fn untracked(language: Language) -> Result<Vec<String>> {
 pub enum Language {
     Rust,
     Go,
+    Python,
+    Php,
 }
 
 impl Language {
     fn output(self) -> &'static str {
         match self {
             Self::Rust => "target/",
-            Self::Go => ".mutator/",
+            Self::Go | Self::Python | Self::Php => ".mutator/",
         }
     }
     fn extension(self) -> &'static str {
         match self {
             Self::Rust => ".rs",
             Self::Go => ".go",
+            Self::Python => ".py",
+            Self::Php => ".php",
         }
     }
     fn name(self) -> &'static str {
         match self {
             Self::Rust => "Rust",
             Self::Go => "Go",
+            Self::Python => "Python",
+            Self::Php => "PHP",
         }
     }
     fn global(self, path: &str) -> bool {
+        if matches!(self, Self::Python | Self::Php) {
+            let name = path.rsplit('/').next().unwrap_or(path);
+            if path
+                .split('/')
+                .any(|p| matches!(p, "test" | "tests" | "Tests" | "fixtures"))
+            {
+                return true;
+            }
+            return if self == Self::Python {
+                matches!(
+                    name,
+                    "conftest.py"
+                        | "__init__.py"
+                        | "pyproject.toml"
+                        | "pytest.ini"
+                        | "setup.cfg"
+                        | "setup.py"
+                        | "tox.ini"
+                        | "uv.lock"
+                        | "poetry.lock"
+                        | "Pipfile.lock"
+                        | "pdm.lock"
+                ) || name.starts_with("requirements")
+                    || name.starts_with("test_")
+                    || name.ends_with("_test.py")
+            } else {
+                matches!(
+                    name,
+                    "composer.json"
+                        | "composer.lock"
+                        | "bootstrap.php"
+                        | "phpunit.xml"
+                        | "phpunit.xml.dist"
+                        | "infection.json"
+                        | "infection.json.dist"
+                        | "infection.dist.json"
+                ) || name.ends_with("Test.php")
+            };
+        }
         if self == Self::Go {
             return path.ends_with("_test.go")
                 || path.split('/').any(|p| {
