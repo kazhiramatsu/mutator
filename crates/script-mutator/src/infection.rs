@@ -1,4 +1,4 @@
-use super::{Record, Runner, baseline, checked};
+use super::{Batch, Record, Runner, baseline, checked};
 use anyhow::{Result, ensure};
 use mutator_runner::{Language, read};
 use std::{fs, num::NonZeroUsize, path::Path, process::Command};
@@ -6,19 +6,31 @@ use std::{fs, num::NonZeroUsize, path::Path, process::Command};
 pub(super) struct Infection;
 
 impl Runner for Infection {
-    const LANGUAGE: Language = Language::Php;
-    const NAME: &str = "infection";
-    const NEEDS_COVERAGE: bool = true;
+    fn language(&self) -> Language<'_> {
+        super::language::PHP
+    }
+    fn name(&self) -> &str {
+        "infection"
+    }
+    fn baseline_before_discovery(&self) -> bool {
+        true
+    }
     // Each ID is a separate --id=<32 hex digits> command line argument.
-    const BATCH_SIZE: usize = 512;
+    fn batch_size(&self) -> usize {
+        512
+    }
 
-    fn version() -> Result<String> {
+    fn generated(&self, path: &str) -> bool {
+        path.split('/')
+            .any(|part| matches!(part, ".phpunit.cache" | ".phpunit.result.cache"))
+    }
+    fn version(&self) -> Result<String> {
         read(Command::new("php").args(["-r",r#"require 'vendor/autoload.php';
             echo PHP_BINARY, PHP_VERSION, Composer\InstalledVersions::getVersion('infection/infection'),
                 Composer\InstalledVersions::getVersion('phpunit/phpunit');"#]))
     }
 
-    fn baseline(dir: &Path) -> Result<bool> {
+    fn baseline(&self, dir: &Path) -> Result<bool> {
         let mut cmd = Command::new("php");
         cmd.env("XDEBUG_MODE", "coverage")
             .args([
@@ -40,7 +52,13 @@ impl Runner for Infection {
         Ok(passed)
     }
 
-    fn collect(dir: &Path, jobs: NonZeroUsize, ids: Option<&[&str]>) -> Result<Vec<Record>> {
+    fn collect(
+        &self,
+        dir: &Path,
+        jobs: NonZeroUsize,
+        batch: Option<Batch<'_>>,
+    ) -> Result<Vec<Record>> {
+        let ids = batch.map(|batch| batch.ids);
         // All batches consume the one verified PHPUnit run from this invocation.
         let report = tempfile::NamedTempFile::new_in(dir)?;
         let mut cmd = Command::new("php");

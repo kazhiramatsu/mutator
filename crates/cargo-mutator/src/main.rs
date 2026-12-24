@@ -3,14 +3,16 @@
 mod cache;
 mod coverage;
 mod inputs;
+mod language;
 mod nextest;
 mod runner;
 mod switching;
 
 use anyhow::{Context, Result};
 use clap::{Parser, ValueEnum};
+use mutator_adapter::{Abort, Adapter, History, Observation, Options, Selection};
 use mutator_core::diff::SelectMode;
-use mutator_runner::{Candidate, Language, Outcome, Report, Row, changes, read};
+use mutator_runner::{Candidate, Language, Outcome, Report, Row, read};
 use std::{
     env, fs,
     path::PathBuf,
@@ -66,7 +68,7 @@ struct Args {
     jobs: Option<std::num::NonZeroUsize>,
 }
 
-fn execute(args: Args) -> Result<u8> {
+fn execute(mut args: Args) -> Result<u8> {
     let patch = args.diff.as_ref().map(fs::read_to_string).transpose()?;
     let manifest = read(Command::new("cargo").args([
         "locate-project",
@@ -80,85 +82,93 @@ fn execute(args: Args) -> Result<u8> {
         Scope::Function => SelectMode::Scope,
         Scope::Node => SelectMode::Node,
     };
-    let candidates = runner::list()?;
-    let changes = if args.all {
-        changes::Changes::full("--all")
-    } else if let Some(text) = patch {
-        match changes::Changes::patch(&text, &candidates, Language::Rust) {
-            Ok(c) => c,
-            Err(e) => {
-                eprintln!("invalid diff: {e:#}");
-                return Ok(5);
-            }
+    let options = Options {
+        selection: Selection::new(args.all, patch, args.since.take()),
+        scope: mode,
+        preview: args.list,
+    };
+    let switching = args.switch.then(switching::Stats::default);
+    mutator_adapter::run(
+        &mut Cargo {
+            args,
+            switching,
+            filters: nextest::Batches::default(),
+            cache: cache::Cache::default(),
+        },
+        options,
+    )
+}
+
+struct Cargo {
+    args: Args,
+    switching: Option<switching::Stats>,
+    cache: cache::Cache,
+    filters: nextest::Batches,
+}
+
+impl Adapter for Cargo {
+    type Inventory = Vec<Candidate>;
+    type Baseline = ();
+    fn language(&self) -> Language<'_> {
+        language::LANGUAGE
+    }
+    fn discover(&mut self) -> Result<Self::Inventory> {
+        runner::list()
+    }
+    fn fingerprint(&mut self, candidates: &Self::Inventory, preview: bool) -> Result<&dyn History> {
+        let args = &self.args;
+        let mode = match (args.switch, args.nextest, args.coverage) {
+            (true, true, _) => cache::Mode::SwitchNextest,
+            (true, false, true) => cache::Mode::SwitchCoverage,
+            (true, false, false) => cache::Mode::Switch,
+            (false, true, _) => cache::Mode::Nextest,
+            (false, false, true) => cache::Mode::Coverage,
+            (false, false, false) => cache::Mode::Workspace,
+        };
+
+        self.cache = cache::Cache::load(args.cache_key.as_deref(), mode, preview, candidates)?;
+        Ok(&self.cache)
+    }
+    fn baseline(&mut self, pending: bool) -> Result<()> {
+        // cargo-mutants verifies its own baseline. A filtered nextest run cannot
+        // check unrelated tests or doctests, nor can reusing all verdicts.
+        if (!pending || self.args.nextest || self.args.switch)
+            && !Command::new("cargo")
+                .args(["test", "--workspace"])
+                .stdout(std::io::stderr())
+                .status()?
+                .success()
+        {
+            return Err(Abort(4).into());
         }
-    } else {
-        changes::Changes::since(
-            args.since.as_deref().unwrap_or("HEAD"),
-            &candidates,
-            Language::Rust,
-        )?
-    };
-    let selected: Vec<&Candidate> = candidates
-        .iter()
-        .filter(|c| changes.matches(c, mode))
-        .collect();
-    let mode = match (args.switch, args.nextest, args.coverage) {
-        (true, true, _) => cache::Mode::SwitchNextest,
-        (true, false, true) => cache::Mode::SwitchCoverage,
-        (true, false, false) => cache::Mode::Switch,
-        (false, true, _) => cache::Mode::Nextest,
-        (false, false, true) => cache::Mode::Coverage,
-        (false, false, false) => cache::Mode::Workspace,
-    };
-    let mut cache = cache::Cache::load(
-        args.cache_key.as_deref(),
-        mode,
-        args.list || selected.is_empty(),
-        &candidates,
-    )?;
-    if cache.pending && !selected.is_empty() {
-        eprintln!("coverage pending: preview is conservative until the tests have been profiled");
+        Ok(())
     }
-    let mut rows = cache.plan(&selected)?;
-    let names: Vec<_> = rows
-        .iter()
-        .filter(|r| r.outcome.is_none())
-        .map(|r| r.name)
-        .collect();
-    let mut code = 0;
-    if let Some(reason) = &changes.reason
-        && (!args.json || !args.list)
-    {
-        eprintln!("full workspace: {reason}");
-    }
-    // A filtered nextest baseline cannot detect unrelated broken tests or doctests.
-    let full_baseline = if names.is_empty() {
-        cache.measured
-    } else {
-        (args.nextest || args.switch) && !args.list
-    };
-    if full_baseline
-        && !Command::new("cargo")
-            .args(["test", "--workspace"])
-            .stdout(std::io::stderr())
-            .status()?
-            .success()
-    {
-        return Ok(4);
-    }
-    let mut switching = args.switch.then(switching::Stats::default);
-    if !args.list && !names.is_empty() {
-        let engine = switching.as_mut().and_then(|stats| {
-            switching::Engine::prepare(&selected, &names, stats)
+    fn execute(
+        &mut self,
+        candidates: &Self::Inventory,
+        (): (),
+        pending: &[&Candidate],
+        rows: &[Row<'_>],
+    ) -> Result<Vec<Observation>> {
+        let args = &self.args;
+        let names: Vec<_> = pending.iter().map(|c| c.name.as_str()).collect();
+        let engine = self.switching.as_mut().and_then(|stats| {
+            switching::Engine::prepare(pending, stats)
                 .inspect_err(|e| eprintln!("switching unavailable, using cargo-mutants: {e:#}"))
                 .ok()
         });
         let mut run = if args.nextest {
-            nextest::run(&mut rows, candidates.len(), args.jobs, engine.as_ref())?
+            nextest::run(
+                rows,
+                candidates.len(),
+                args.jobs,
+                engine.as_ref(),
+                &mut self.filters,
+            )?
         } else if let Some(engine) = &engine {
             nextest::confirm(
                 engine.run(&names, &engine.all),
-                &rows,
+                rows,
                 candidates.len(),
                 args.jobs,
             )?
@@ -166,9 +176,9 @@ fn execute(args: Args) -> Result<u8> {
             runner::run(&names, candidates.len(), args.jobs, runner::Tool::Default)?
         };
         if !matches!(run.exit, 0 | 2 | 3) {
-            return Ok(run.exit);
+            return Err(Abort(run.exit).into());
         }
-        if let Some(stats) = &mut switching {
+        if let Some(stats) = &mut self.switching {
             if engine.is_some() {
                 stats.confirmed = run.killers.len();
             }
@@ -178,64 +188,77 @@ fn execute(args: Args) -> Result<u8> {
                 stats.builds, stats.instrumented, stats.confirmed, stats.fallback
             );
         }
-        code = run.exit;
-        for row in rows.iter_mut().filter(|r| r.outcome.is_none()) {
-            let value = run
-                .outcomes
-                .remove(row.name)
-                .context("missing mutation verdict")?;
-            row.outcome = Some(value);
-            row.killed_by = run.killers.remove(row.name).unwrap_or_default();
-            cache.record(row.id, value, &row.killed_by);
-        }
+
+        anyhow::ensure!(
+            run.outcomes.len() == pending.len(),
+            "incomplete cargo-mutants batch"
+        );
+        pending
+            .iter()
+            .map(|site| {
+                Ok(Observation {
+                    id: site.id.clone(),
+                    outcome: run
+                        .outcomes
+                        .remove(&site.name)
+                        .context("missing mutation verdict")?,
+                    killed_by: run.killers.remove(&site.name).unwrap_or_default(),
+                })
+            })
+            .collect()
     }
-    if !args.list
-        && (cache.measured || !names.is_empty())
-        && let Some(key) = &args.cache_key
-    {
-        cache.save(key)?;
-    }
-    let missed = rows
-        .iter()
-        .filter(|r| r.outcome == Some(Outcome::MissedMutant))
-        .count();
-    let report = Report {
-        total: candidates.len(),
-        selected: selected.len(),
-        run: names.len(),
-        reused: selected.len() - names.len(),
-        missed,
-        coverage_pending: cache.pending && !selected.is_empty(),
-        full_reason: changes.reason,
-        switching,
-        mutants: rows,
-    };
-    if args.json {
-        println!("{}", serde_json::to_string(&report)?);
-    } else {
-        for row in report.mutants {
-            if args.list || row.decision == "reuse" {
-                println!(
-                    "{} {}{}",
-                    row.decision,
-                    row.name,
-                    row.outcome.map_or(String::new(), |o| format!(" ({o:?})"))
+    fn save(&mut self, _: &Self::Inventory, rows: &[Row<'_>]) -> Result<()> {
+        if let Some(key) = &self.args.cache_key {
+            for row in rows.iter().filter(|row| row.decision == "run") {
+                self.cache.record(
+                    row.id,
+                    row.outcome.context("missing mutation verdict")?,
+                    &row.killed_by,
                 );
             }
-            if !row.killed_by.is_empty() {
-                println!("caught {} by {}", row.name, row.killed_by.join(", "));
-            }
+            self.cache.save(key)?;
         }
-        eprintln!(
-            "selected {}/{} mutants, {} to run, {} reused, {} missed",
-            report.selected, report.total, report.run, report.reused, report.missed
-        );
+        Ok(())
     }
-    Ok(if !args.list && code == 0 && missed > 0 {
-        2
-    } else {
-        code
-    })
+    fn emit(&mut self, mut report: Report<'_>) -> Result<()> {
+        let args = &self.args;
+        report.switching = self.switching.take();
+        for row in &mut report.mutants {
+            row.nextest_filters = self.filters.remove(row.id).unwrap_or_default();
+        }
+        if report.coverage_pending {
+            eprintln!(
+                "coverage pending: preview is conservative until the tests have been profiled"
+            );
+        }
+        if let Some(reason) = &report.full_reason
+            && (!args.json || !args.list)
+        {
+            eprintln!("full workspace: {reason}");
+        }
+        if args.json {
+            println!("{}", serde_json::to_string(&report)?);
+        } else {
+            for row in report.mutants {
+                if args.list || row.decision == "reuse" {
+                    println!(
+                        "{} {}{}",
+                        row.decision,
+                        row.name,
+                        row.outcome.map_or(String::new(), |o| format!(" ({o:?})"))
+                    );
+                }
+                if !row.killed_by.is_empty() {
+                    println!("caught {} by {}", row.name, row.killed_by.join(", "));
+                }
+            }
+            eprintln!(
+                "selected {}/{} mutants, {} to run, {} reused, {} missed",
+                report.selected, report.total, report.run, report.reused, report.missed
+            );
+        }
+        Ok(())
+    }
 }
 
 fn main() -> ExitCode {

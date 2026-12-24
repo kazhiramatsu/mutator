@@ -263,11 +263,14 @@ impl Filter {
     }
 }
 
+pub type Batches = BTreeMap<String, Vec<Vec<String>>>;
+
 pub fn run(
-    rows: &mut [Row<'_>],
+    rows: &[Row<'_>],
     total: usize,
     jobs: Option<NonZeroUsize>,
     engine: Option<&Engine>,
+    filters: &mut Batches,
 ) -> Result<Run> {
     let native;
     let catalog = if let Some(engine) = engine {
@@ -295,7 +298,9 @@ pub fn run(
                     if priority {
                         row.prior_killers.contains(id)
                     } else {
-                        !row.nextest_filters.iter().any(|batch| batch.contains(id))
+                        !filters
+                            .get(row.id)
+                            .is_some_and(|batches| batches.iter().any(|batch| batch.contains(id)))
                     }
                 })
                 .cloned()
@@ -318,7 +323,10 @@ pub fn run(
                 return Ok(run);
             }
             for &i in &indices {
-                rows[i].nextest_filters.push(tests.clone());
+                filters
+                    .entry(rows[i].id.to_owned())
+                    .or_default()
+                    .push(tests.clone());
             }
             for (name, &outcome) in &run.outcomes {
                 if outcome == Outcome::Timeout {

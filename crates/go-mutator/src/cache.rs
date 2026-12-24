@@ -2,7 +2,7 @@
 //! Any non-Go input stays global. Only complete batches can update the cache.
 use crate::{Args, gremlins::Backend, inventory::Inventory};
 use anyhow::{Result, ensure};
-use mutator_runner::{Language, Outcome, Row, Verdict, digest, read, workspace_files};
+use mutator_runner::{Outcome, Row, Verdict, digest, read, workspace_files};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -30,7 +30,7 @@ fn snapshot(
         "GOWORK",
         "GOEXPERIMENT",
     ]))?;
-    let mut inputs = workspace_files(Language::Go)?;
+    let mut inputs = workspace_files(crate::language::LANGUAGE)?;
     inputs.insert("go.mod".into());
     inputs.insert("go.sum".into());
     let mut files = Hashes::new();
@@ -138,10 +138,6 @@ impl Cache {
         })
     }
 
-    pub fn needs_baseline(&self) -> bool {
-        self.store.baseline != self.exact
-    }
-
     pub fn stamp(&self, package: &str) -> &str {
         self.stamps.get(package).map_or("", String::as_str)
     }
@@ -186,5 +182,17 @@ impl Cache {
         serde_json::to_writer(&mut tmp, &self.store)?;
         tmp.persist(&self.path)?;
         Ok(())
+    }
+}
+
+impl mutator_adapter::History for Cache {
+    fn outcomes(&self) -> &BTreeMap<String, Verdict> {
+        &self.store.outcomes
+    }
+    fn stamp(&self, site: &mutator_runner::Candidate) -> &str {
+        self.stamp(&site.package)
+    }
+    fn needs_baseline(&self) -> bool {
+        self.store.baseline != self.exact
     }
 }

@@ -3,14 +3,16 @@
 mod cache;
 mod gremlins;
 mod inventory;
+mod language;
 mod overlay;
 mod runner;
 
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, ValueEnum};
 use inventory::Inventory;
+use mutator_adapter::{Abort, Adapter, History, Observation, Options, Selection};
 use mutator_core::diff::SelectMode;
-use mutator_runner::{Language, Outcome, Report, SwitchStats, changes::Changes, plan_rows, read};
+use mutator_runner::{Candidate, Language, Report, Row, SwitchStats, read};
 use std::{
     env, fs,
     num::NonZeroUsize,
@@ -74,7 +76,7 @@ struct Args {
     jobs: Option<NonZeroUsize>,
 }
 
-fn execute(args: Args) -> Result<u8> {
+fn execute(mut args: Args) -> Result<u8> {
     ensure!(
         !args.test_selection || args.runner == Runner::Gremlins,
         "--test-selection requires --runner gremlins"
@@ -86,123 +88,125 @@ fn execute(args: Args) -> Result<u8> {
         "run inside a Go module"
     );
     env::set_current_dir(manifest.parent().context("missing module root")?)?;
-    let mut inv = Inventory::load(&args)?;
-    let mut gremlins = (args.runner == Runner::Gremlins)
-        .then(|| gremlins::Backend::discover(&args, &mut inv))
-        .transpose()?;
-    let changes = if args.all {
-        Changes::full("--all")
-    } else if let Some(text) = patch {
-        match Changes::patch(&text, &inv.candidates, Language::Go) {
-            Ok(c) => c,
-            Err(e) => {
-                eprintln!("invalid diff: {e:#}");
-                return Ok(5);
-            }
-        }
-    } else {
-        Changes::since(
-            args.since.as_deref().unwrap_or("HEAD"),
-            &inv.candidates,
-            Language::Go,
-        )?
-    };
     let mode = match args.scope {
         Scope::Function => SelectMode::Scope,
         Scope::Node => SelectMode::Node,
     };
-    let selected: Vec<_> = inv
-        .candidates
-        .iter()
-        .filter(|c| changes.matches(c, mode))
-        .collect();
-    let mut cache = cache::Cache::load(&inv, &args, gremlins.as_ref())?;
-    let mut rows = plan_rows(&selected, &cache.store.outcomes, |c| {
-        cache.stamp(&c.package)
-    })?;
-    let pending: Vec<_> = selected
-        .iter()
-        .zip(&rows)
-        .filter(|(_, r)| r.outcome.is_none())
-        .map(|(&c, _)| c)
-        .collect();
-    let mut switching = (args.switch && gremlins.is_none()).then(SwitchStats::default);
-    // A newly failing test can be independent of every selected mutant.
-    if !args.list && !selected.is_empty() && (!pending.is_empty() || cache.needs_baseline()) {
-        let base = runner::test(&args, None)?;
+    let options = Options {
+        selection: Selection::new(args.all, patch, args.since.take()),
+        scope: mode,
+        preview: args.list,
+    };
+    let switching = (args.switch && args.runner == Runner::Builtin).then(SwitchStats::default);
+    mutator_adapter::run(
+        &mut Go {
+            args,
+            gremlins: None,
+            cache: cache::Cache::default(),
+            switching,
+        },
+        options,
+    )
+}
+
+struct Go {
+    args: Args,
+    gremlins: Option<gremlins::Backend>,
+    cache: cache::Cache,
+    switching: Option<SwitchStats>,
+}
+impl AsRef<[Candidate]> for Inventory {
+    fn as_ref(&self) -> &[Candidate] {
+        &self.candidates
+    }
+}
+impl Adapter for Go {
+    type Inventory = Inventory;
+    type Baseline = runner::Events;
+    fn language(&self) -> Language<'_> {
+        language::LANGUAGE
+    }
+    fn discover(&mut self) -> Result<Inventory> {
+        let mut inv = Inventory::load(&self.args)?;
+        if self.args.runner == Runner::Gremlins {
+            self.gremlins = Some(gremlins::Backend::discover(&self.args, &mut inv)?);
+        }
+        Ok(inv)
+    }
+    fn fingerprint(&mut self, inv: &Inventory, _: bool) -> Result<&dyn History> {
+        self.cache = cache::Cache::load(inv, &self.args, self.gremlins.as_ref())?;
+        Ok(&self.cache)
+    }
+    fn baseline(&mut self, _: bool) -> Result<Self::Baseline> {
+        let base = runner::test(&self.args, None)?;
         if !base.valid() {
             eprintln!("unmutated go test failed");
-            return Ok(4);
+            return Err(Abort(4).into());
         }
-        let results = if let Some(backend) = &mut gremlins {
-            backend.evaluate(&args, &pending, &base)?
+        Ok(base)
+    }
+    fn execute(
+        &mut self,
+        inv: &Inventory,
+        base: Self::Baseline,
+        pending: &[&Candidate],
+        _: &[Row<'_>],
+    ) -> Result<Vec<Observation>> {
+        let results = if let Some(backend) = &mut self.gremlins {
+            backend.evaluate(&self.args, pending, &base)?
         } else {
-            runner::evaluate(&args, &inv, &pending, &base, &mut switching)?
+            runner::evaluate(&self.args, inv, pending, &base, &mut self.switching)?
         };
         ensure!(results.len() == pending.len(), "incomplete Go mutation run");
-        for (row, (outcome, killers)) in
-            rows.iter_mut().filter(|r| r.outcome.is_none()).zip(results)
-        {
-            row.outcome = Some(outcome);
-            row.killed_by = killers;
-        }
-        cache.save(&inv, &args, &rows, gremlins.as_ref())?;
+        Ok(pending
+            .iter()
+            .zip(results)
+            .map(|(c, (outcome, killed_by))| Observation {
+                id: c.id.clone(),
+                outcome,
+                killed_by,
+            })
+            .collect())
     }
-    let missed = rows
-        .iter()
-        .filter(|r| r.outcome == Some(Outcome::MissedMutant))
-        .count();
-    let timeout = rows.iter().any(|r| r.outcome == Some(Outcome::Timeout));
-    let report = Report {
-        total: inv.candidates.len(),
-        selected: selected.len(),
-        run: pending.len(),
-        reused: selected.len() - pending.len(),
-        missed,
-        coverage_pending: false,
-        full_reason: changes.reason,
-        switching,
-        mutants: rows,
-    };
-    if args.json {
-        #[derive(serde::Serialize)]
-        struct GoReport<'a> {
-            #[serde(flatten)]
-            report: Report<'a>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            gremlins: Option<gremlins::Stats>,
-        }
-        println!(
-            "{}",
-            serde_json::to_string(&GoReport {
-                report,
-                gremlins: gremlins.map(|b| b.stats)
-            })?
-        );
-    } else {
-        for row in report.mutants {
+    fn save(&mut self, inv: &Inventory, rows: &[Row<'_>]) -> Result<()> {
+        self.cache
+            .save(inv, &self.args, rows, self.gremlins.as_ref())
+    }
+    fn emit(&mut self, mut report: Report<'_>) -> Result<()> {
+        let args = &self.args;
+        report.switching = self.switching.take();
+        if args.json {
+            #[derive(serde::Serialize)]
+            struct GoReport<'a> {
+                #[serde(flatten)]
+                report: Report<'a>,
+                #[serde(skip_serializing_if = "Option::is_none")]
+                gremlins: Option<gremlins::Stats>,
+            }
             println!(
-                "{} {}{} {}",
-                row.decision,
-                row.name,
-                row.outcome.map_or(String::new(), |v| format!(" ({v:?})")),
-                row.killed_by.join(", ")
+                "{}",
+                serde_json::to_string(&GoReport {
+                    report,
+                    gremlins: self.gremlins.take().map(|b| b.stats)
+                })?
+            );
+        } else {
+            for row in report.mutants {
+                println!(
+                    "{} {}{} {}",
+                    row.decision,
+                    row.name,
+                    row.outcome.map_or(String::new(), |v| format!(" ({v:?})")),
+                    row.killed_by.join(", ")
+                );
+            }
+            eprintln!(
+                "selected {}/{} mutants, {} to run, {} reused, {} missed",
+                report.selected, report.total, report.run, report.reused, report.missed
             );
         }
-        eprintln!(
-            "selected {}/{} mutants, {} to run, {} reused, {} missed",
-            report.selected, report.total, report.run, report.reused, missed
-        );
+        Ok(())
     }
-    Ok(if args.list {
-        0
-    } else if timeout {
-        3
-    } else if missed > 0 {
-        2
-    } else {
-        0
-    })
 }
 
 fn main() -> ExitCode {

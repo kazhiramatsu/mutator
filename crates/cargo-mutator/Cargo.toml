@@ -9,6 +9,7 @@ publish = false
 anyhow = "1"
 blake3 = "1"
 clap = { version = "4", features = ["derive"] }
+mutator-adapter = { path = "../mutator-adapter" }
 mutator-core = { path = "../mutator-core" }
 mutator-runner = { path = "../mutator-runner" }
 proc-macro2 = { version = "1", features = ["span-locations"] }

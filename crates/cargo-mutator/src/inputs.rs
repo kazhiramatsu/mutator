@@ -2,7 +2,7 @@
 use crate::read;
 use anyhow::{Result, ensure};
 pub use mutator_runner::digest;
-use mutator_runner::{Language, workspace_files};
+use mutator_runner::workspace_files;
 use quote::ToTokens;
 use std::{collections::BTreeMap, fs, path::Path, process::Command};
 use syn::visit_mut::{self, VisitMut};
@@ -107,7 +107,7 @@ pub fn snapshot(key: &str, coverage: bool) -> Result<Inputs> {
     let mut tree = Vec::new();
     let mut global = Vec::new();
     let mut bodies = BTreeMap::new();
-    for name in workspace_files(Language::Rust)? {
+    for name in workspace_files(crate::language::LANGUAGE)? {
         let path = Path::new(&name);
         ensure!(!path.is_symlink(), "cannot cache symlink: {name}");
         if !path.try_exists()? {

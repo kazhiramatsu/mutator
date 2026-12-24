@@ -1,15 +1,17 @@
 //! Git selection and verdict reuse for runners with native mutation IDs.
 #![forbid(unsafe_code)]
 mod cache;
+mod external;
+pub use external::external;
 mod infection;
+mod language;
 mod mutmut;
 
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, ValueEnum};
+use mutator_adapter::{Abort, Adapter, History, Observation, Options, Selection};
 use mutator_core::diff::SelectMode;
-use mutator_runner::{
-    Candidate, Function, Language, Outcome, Position, Report, Span, changes::Changes, plan_rows,
-};
+use mutator_runner::{Candidate, Function, Language, Outcome, Position, Report, Row, Span};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -42,7 +44,7 @@ struct Args {
     all: bool,
     #[arg(long, value_enum, default_value = "function")]
     scope: Scope,
-    /// Preview IDs without running mutants. Cold Infection discovery runs PHPUnit for coverage.
+    /// Preview IDs without running mutants. Cold discovery may run the original tests for coverage.
     #[arg(long)]
     list: bool,
     /// Enable exact workspace reuse. Rotate KEY for external inputs.
@@ -72,6 +74,8 @@ struct Record {
     #[serde(flatten)]
     site: Site,
     outcome: Option<Outcome>,
+    #[serde(rename = "coveredBy")]
+    covered_by: Option<Vec<String>>,
 }
 
 impl Site {
@@ -113,15 +117,32 @@ impl Site {
     }
 }
 
+#[derive(Clone, Copy, Serialize)]
+struct Batch<'a> {
+    ids: &'a [&'a str],
+    inventory: &'a [Site],
+}
+
 trait Runner {
-    const LANGUAGE: Language;
-    const NAME: &'static str;
-    const NEEDS_COVERAGE: bool;
-    const BATCH_SIZE: usize = usize::MAX;
-    fn version() -> Result<String>;
-    fn baseline(dir: &Path) -> Result<bool>;
-    // None discovers the inventory. Some must execute exactly those IDs.
-    fn collect(dir: &Path, jobs: NonZeroUsize, ids: Option<&[&str]>) -> Result<Vec<Record>>;
+    fn language(&self) -> Language<'_>;
+    fn name(&self) -> &str;
+    fn baseline_before_discovery(&self) -> bool {
+        false
+    }
+    fn generated(&self, _path: &str) -> bool {
+        false
+    }
+    fn batch_size(&self) -> usize {
+        usize::MAX
+    }
+    fn version(&self) -> Result<String>;
+    fn baseline(&self, dir: &Path) -> Result<bool>;
+    fn collect(
+        &self,
+        dir: &Path,
+        jobs: NonZeroUsize,
+        batch: Option<Batch<'_>>,
+    ) -> Result<Vec<Record>>;
 }
 
 fn baseline(cmd: &mut Command) -> Result<bool> {
@@ -159,7 +180,16 @@ fn verify(
     results: Vec<Record>,
 ) -> Result<Vec<Outcome>> {
     let mut found = BTreeMap::new();
-    for Record { site, outcome } in results {
+    for Record {
+        site,
+        outcome,
+        covered_by,
+    } in results
+    {
+        ensure!(
+            covered_by.is_none(),
+            "coverage is only valid during discovery"
+        );
         ensure!(
             sites.get(site.id.as_str()).copied() == Some(&site),
             "unexpected or changed mutation {}",
@@ -181,124 +211,145 @@ fn verify(
         .collect()
 }
 
-fn execute<R: Runner>(args: Args) -> Result<u8> {
-    let patch = args.diff.as_ref().map(fs::read_to_string).transpose()?;
-    let tmp = tempfile::tempdir()?;
-    let dir = tmp.path();
-    let (cache, mut store) = cache::load::<R>(&args)?;
-    let cold = store.sites.is_empty();
-    let measured = cold && R::NEEDS_COVERAGE;
-    if measured && !R::baseline(dir)? {
-        return Ok(4);
-    }
-    if cold {
-        for row in R::collect(dir, args.jobs, None)? {
-            ensure!(
-                row.outcome.is_none(),
-                "discovery returned an execution result"
-            );
-            store.sites.push(row.site);
-        }
-        store
-            .sites
-            .sort_by(|a, b| (&a.file, a.line, &a.id).cmp(&(&b.file, b.line, &b.id)));
-    }
-    let sites = &store.sites;
-    let by_id: BTreeMap<_, _> = sites.iter().map(|s| (s.id.as_str(), s)).collect();
-    ensure!(by_id.len() == sites.len(), "duplicate {} IDs", R::NAME);
-    let candidates = sites
-        .iter()
-        .map(Site::candidate)
-        .collect::<Result<Vec<_>>>()?;
-    let changes = if args.all {
-        Changes::full("--all")
-    } else if let Some(patch) = patch {
-        match Changes::patch(&patch, &candidates, R::LANGUAGE) {
-            Ok(changes) => changes,
-            Err(e) => {
-                eprintln!("invalid diff: {e:#}");
-                return Ok(5);
-            }
-        }
-    } else {
-        Changes::since(
-            args.since.as_deref().unwrap_or("HEAD"),
-            &candidates,
-            R::LANGUAGE,
-        )?
-    };
-    let mode = match args.scope {
-        Scope::Function => SelectMode::Scope,
-        Scope::Node => SelectMode::Node,
-    };
-    let selected: Vec<_> = candidates
-        .iter()
-        .filter(|c| changes.matches(c, mode))
-        .collect();
-    let mut rows = plan_rows(&selected, &store.outcomes, |_| &store.stamp)?;
-    let pending = rows.iter().filter(|r| r.outcome.is_none()).count();
-    if !args.list && pending > 0 {
-        if !measured && !R::baseline(dir)? {
-            return Ok(4);
-        }
-        let mut work: Vec<_> = rows.iter_mut().filter(|r| r.outcome.is_none()).collect();
-        for chunk in work.chunks_mut(R::BATCH_SIZE) {
-            let ids: Vec<_> = chunk.iter().map(|r| r.id).collect();
-            let records = R::collect(dir, args.jobs, Some(&ids))?;
-            let results = verify(&by_id, &ids, records)?;
-            for (row, outcome) in chunk.iter_mut().zip(results) {
-                row.outcome = Some(outcome);
-            }
-        }
-        if let Some(cache) = cache {
-            cache.save::<R>(&args, &mut store, &rows)?;
-        }
-    }
-    let missed = rows
-        .iter()
-        .filter(|r| r.outcome == Some(Outcome::MissedMutant))
-        .count();
-    let timeout = rows.iter().any(|r| r.outcome == Some(Outcome::Timeout));
-    let report = Report {
-        total: candidates.len(),
-        selected: rows.len(),
-        run: pending,
-        reused: rows.len() - pending,
-        missed,
-        coverage_pending: false,
-        full_reason: changes.reason,
-        switching: None,
-        mutants: rows,
-    };
-    if args.json {
-        println!("{}", serde_json::to_string(&report)?);
-    } else {
-        for row in &report.mutants {
-            println!(
-                "{} {} {}",
-                row.decision,
-                row.name,
-                row.outcome.map_or(String::new(), |o| format!("{o:?}"))
-            );
-        }
-        eprintln!(
-            "selected {}/{} mutants, {} to run, {} reused, {} missed",
-            report.selected, report.total, pending, report.reused, missed
-        );
-    }
-    Ok(if args.list {
-        0
-    } else if timeout {
-        3
-    } else if missed > 0 {
-        2
-    } else {
-        0
-    })
+struct Project<'a> {
+    args: Args,
+    runner: &'a dyn Runner,
+    cache: Option<cache::Cache>,
+    store: cache::Store,
+    tmp: tempfile::TempDir,
+    measured: bool,
 }
 
-fn run<R: Runner>() -> ExitCode {
-    let args = match Args::try_parse() {
+impl Adapter for Project<'_> {
+    type Inventory = Vec<Candidate>;
+    type Baseline = ();
+
+    fn language(&self) -> Language<'_> {
+        self.runner.language()
+    }
+
+    fn discover(&mut self) -> Result<Self::Inventory> {
+        if self.store.sites.is_empty() {
+            // Some runners require a green suite or coverage to enumerate IDs.
+            if self.runner.baseline_before_discovery() {
+                self.baseline(true)?;
+            }
+            for row in self.runner.collect(self.tmp.path(), self.args.jobs, None)? {
+                ensure!(
+                    row.outcome.is_none(),
+                    "discovery returned an execution result"
+                );
+                if let Some(tests) = row.covered_by {
+                    self.store.coverage.insert(row.site.id.clone(), tests);
+                }
+                self.store.sites.push(row.site);
+            }
+            self.store
+                .sites
+                .sort_by(|a, b| (&a.file, a.line, &a.id).cmp(&(&b.file, b.line, &b.id)));
+        }
+        self.store.sites.iter().map(Site::candidate).collect()
+    }
+
+    fn fingerprint(&mut self, _: &Self::Inventory, _: bool) -> Result<&dyn History> {
+        // Exact workspace matching also guards the inventory loaded before discovery.
+        Ok(&self.store)
+    }
+
+    fn baseline(&mut self, _: bool) -> Result<()> {
+        if !self.measured && !self.runner.baseline(self.tmp.path())? {
+            return Err(Abort(4).into());
+        }
+        self.measured = true;
+        Ok(())
+    }
+
+    fn execute(
+        &mut self,
+        _: &Self::Inventory,
+        (): (),
+        pending: &[&Candidate],
+        _: &[Row<'_>],
+    ) -> Result<Vec<Observation>> {
+        let inventory = &self.store.sites;
+        let sites = inventory.iter().map(|s| (s.id.as_str(), s)).collect();
+        let mut observations = Vec::with_capacity(pending.len());
+        for chunk in pending.chunks(self.runner.batch_size()) {
+            let ids: Vec<_> = chunk.iter().map(|c| c.id.as_str()).collect();
+            let records = self.runner.collect(
+                self.tmp.path(),
+                self.args.jobs,
+                Some(Batch {
+                    ids: &ids,
+                    inventory,
+                }),
+            )?;
+            let results = verify(&sites, &ids, records)?;
+            observations.extend(
+                ids.into_iter()
+                    .zip(results)
+                    .map(|(id, outcome)| Observation {
+                        id: id.into(),
+                        outcome,
+                        killed_by: vec![],
+                    }),
+            );
+        }
+        Ok(observations)
+    }
+
+    fn save(&mut self, _: &Self::Inventory, rows: &[Row<'_>]) -> Result<()> {
+        if let Some(cache) = &self.cache {
+            cache.save(&self.args, self.runner, &mut self.store, rows)?;
+        }
+        Ok(())
+    }
+
+    fn emit(&mut self, report: Report<'_>) -> Result<()> {
+        if self.args.json {
+            println!("{}", serde_json::to_string(&report)?);
+        } else {
+            for row in &report.mutants {
+                println!(
+                    "{} {} {}",
+                    row.decision,
+                    row.name,
+                    row.outcome.map_or(String::new(), |o| format!("{o:?}"))
+                );
+            }
+            eprintln!(
+                "selected {}/{} mutants, {} to run, {} reused, {} missed",
+                report.selected, report.total, report.run, report.reused, report.missed
+            );
+        }
+        Ok(())
+    }
+}
+
+fn execute(args: Args, runner: &dyn Runner) -> Result<u8> {
+    let patch = args.diff.as_ref().map(fs::read_to_string).transpose()?;
+    let opts = Options {
+        selection: Selection::new(args.all, patch, args.since.clone()),
+        scope: match args.scope {
+            Scope::Function => SelectMode::Scope,
+            Scope::Node => SelectMode::Node,
+        },
+        preview: args.list,
+    };
+    let (cache, store) = cache::load(&args, runner)?;
+    let mut project = Project {
+        args,
+        runner,
+        cache,
+        store,
+        tmp: tempfile::tempdir()?,
+        measured: false,
+    };
+    mutator_adapter::run(&mut project, opts)
+}
+
+fn run<T: Parser>(name: &str, start: impl FnOnce(T) -> Result<u8>) -> ExitCode {
+    let args = match T::try_parse() {
         Ok(args) => args,
         Err(e) if e.exit_code() == 0 => e.exit(),
         Err(e) => {
@@ -306,20 +357,22 @@ fn run<R: Runner>() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match execute::<R>(args) {
+    match start(args) {
         Ok(code) => ExitCode::from(code),
         Err(e) => {
-            eprintln!("{}: {e:#}", R::NAME);
+            eprintln!("{name}: {e:#}");
             ExitCode::FAILURE
         }
     }
 }
 
 pub fn python() -> std::process::ExitCode {
-    run::<mutmut::Mutmut>()
+    run(mutmut::Mutmut.name(), |args| execute(args, &mutmut::Mutmut))
 }
 pub fn php() -> std::process::ExitCode {
-    run::<infection::Infection>()
+    run(infection::Infection.name(), |args| {
+        execute(args, &infection::Infection)
+    })
 }
 
 #[cfg(test)]
@@ -336,6 +389,7 @@ mod tests {
                 scope: [1, 4],
                 operator: "mutmut".into(),
             },
+            covered_by: None,
             outcome: Some(Outcome::CaughtMutant),
         }
     }

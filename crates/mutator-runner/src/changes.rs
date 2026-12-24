@@ -20,7 +20,7 @@ fn git(args: &[&str]) -> Result<String> {
     read(Command::new("git").args(args))
 }
 
-pub(crate) fn untracked(language: Language) -> Result<Vec<String>> {
+pub(crate) fn untracked(language: Language<'_>) -> Result<Vec<String>> {
     let names = git(&[
         "ls-files",
         "--others",
@@ -31,109 +31,21 @@ pub(crate) fn untracked(language: Language) -> Result<Vec<String>> {
     ])?;
     Ok(names
         .split_terminator('\0')
-        .filter(|p| !p.starts_with(language.output()))
+        .filter(|p| !p.starts_with(language.output))
         .map(str::to_owned)
         .collect())
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Language {
-    Rust,
-    Go,
-    Python,
-    Php,
+/// Project file policy. Adapters supply it, including for external runtimes.
+#[derive(Clone, Copy)]
+pub struct Language<'a> {
+    pub name: &'a str,
+    pub extension: &'a str,
+    pub output: &'a str,
+    pub extra_inputs: &'a [&'a str],
+    pub global: &'a dyn Fn(&str) -> bool,
 }
 
-impl Language {
-    fn output(self) -> &'static str {
-        match self {
-            Self::Rust => "target/",
-            Self::Go | Self::Python | Self::Php => ".mutator/",
-        }
-    }
-    fn extension(self) -> &'static str {
-        match self {
-            Self::Rust => ".rs",
-            Self::Go => ".go",
-            Self::Python => ".py",
-            Self::Php => ".php",
-        }
-    }
-    fn name(self) -> &'static str {
-        match self {
-            Self::Rust => "Rust",
-            Self::Go => "Go",
-            Self::Python => "Python",
-            Self::Php => "PHP",
-        }
-    }
-    fn global(self, path: &str) -> bool {
-        if matches!(self, Self::Python | Self::Php) {
-            let name = path.rsplit('/').next().unwrap_or(path);
-            if path
-                .split('/')
-                .any(|p| matches!(p, "test" | "tests" | "Tests" | "fixtures"))
-            {
-                return true;
-            }
-            return if self == Self::Python {
-                matches!(
-                    name,
-                    "conftest.py"
-                        | "__init__.py"
-                        | "pyproject.toml"
-                        | "pytest.ini"
-                        | "setup.cfg"
-                        | "setup.py"
-                        | "tox.ini"
-                        | "uv.lock"
-                        | "poetry.lock"
-                        | "Pipfile.lock"
-                        | "pdm.lock"
-                ) || name.starts_with("requirements")
-                    || name.starts_with("test_")
-                    || name.ends_with("_test.py")
-            } else {
-                matches!(
-                    name,
-                    "composer.json"
-                        | "composer.lock"
-                        | "bootstrap.php"
-                        | "phpunit.xml"
-                        | "phpunit.xml.dist"
-                        | "infection.json"
-                        | "infection.json.dist"
-                        | "infection.dist.json"
-                ) || name.ends_with("Test.php")
-            };
-        }
-        if self == Self::Go {
-            return path.ends_with("_test.go")
-                || path.split('/').any(|p| {
-                    matches!(
-                        p,
-                        "go.mod" | "go.sum" | "go.work" | "go.work.sum" | "testdata" | "vendor"
-                    )
-                })
-                || path.ends_with(".s")
-                || path.ends_with(".c")
-                || path.ends_with(".h");
-        }
-        let parts: Vec<_> = path.split('/').collect();
-        matches!(
-            parts.last().copied(),
-            Some(
-                "Cargo.toml"
-                    | "Cargo.lock"
-                    | "build.rs"
-                    | "rust-toolchain"
-                    | "rust-toolchain.toml"
-                    | "tests.rs"
-            )
-        ) || parts.iter().any(|s| matches!(*s, ".cargo" | "tests"))
-            || path.ends_with("_test.rs")
-    }
-}
 fn check_path(path: &str) -> Result<()> {
     ensure!(
         !path.is_empty()
@@ -153,7 +65,7 @@ impl Changes {
         }
     }
 
-    pub fn since(revision: &str, candidates: &[Candidate], language: Language) -> Result<Self> {
+    pub fn since(revision: &str, candidates: &[Candidate], language: Language<'_>) -> Result<Self> {
         let reference = git(&[
             "rev-parse",
             "--verify",
@@ -177,12 +89,12 @@ impl Changes {
         ])?;
         let mut changes = Self::parse(&text, candidates, language, false)?;
         for path in untracked(language)? {
-            if language.global(&path)
-                || (path.ends_with(language.extension())
+            if (language.global)(&path)
+                || (path.ends_with(language.extension)
                     && !candidates.iter().any(|c| c.file == path))
             {
                 changes.reason = Some(format!("new test or input: {path}"));
-            } else if path.ends_with(language.extension()) {
+            } else if path.ends_with(language.extension) {
                 changes.ranges.insert(
                     path,
                     vec![Range {
@@ -195,14 +107,14 @@ impl Changes {
         Ok(changes)
     }
 
-    pub fn patch(text: &str, candidates: &[Candidate], language: Language) -> Result<Self> {
+    pub fn patch(text: &str, candidates: &[Candidate], language: Language<'_>) -> Result<Self> {
         Self::parse(text, candidates, language, true)
     }
 
     fn parse(
         text: &str,
         candidates: &[Candidate],
-        language: Language,
+        language: Language<'_>,
         external: bool,
     ) -> Result<Self> {
         let files = parse_unified_diff(text);
@@ -219,11 +131,11 @@ impl Changes {
         for file in &files {
             if let Some(old) = &file.old_path {
                 check_path(old)?;
-                if old.ends_with(language.extension())
+                if old.ends_with(language.extension)
                     && !file
                         .new_path
                         .as_deref()
-                        .is_some_and(|new| new.ends_with(language.extension()))
+                        .is_some_and(|new| new.ends_with(language.extension))
                 {
                     if external && file.new_path.is_none() {
                         ensure!(
@@ -231,7 +143,7 @@ impl Changes {
                             "deleted file still exists: {old}"
                         );
                     }
-                    changes.reason = Some(format!("removed {} source: {old}", language.name()));
+                    changes.reason = Some(format!("removed {} source: {old}", language.name));
                     continue;
                 }
             }
@@ -241,23 +153,23 @@ impl Changes {
                 .or(file.old_path.as_deref())
                 .context("diff has no file name")?;
             check_path(name)?;
-            if language.global(name) || file.old_path.as_deref().is_some_and(|p| language.global(p))
+            if (language.global)(name)
+                || file
+                    .old_path
+                    .as_deref()
+                    .is_some_and(|p| (language.global)(p))
             {
                 changes.reason = Some(format!("test or build input: {name}"));
             }
-            if !name.ends_with(language.extension()) {
+            if !name.ends_with(language.extension) {
                 continue;
             }
             if file.binary {
-                changes.reason = Some(format!("binary {} source: {name}", language.name()));
+                changes.reason = Some(format!("binary {} source: {name}", language.name));
                 continue;
             }
             if file.hunks.is_empty() && file.old_path.as_deref() == Some(name) {
-                ensure!(
-                    !external,
-                    "missing {} diff hunks for {name}",
-                    language.name()
-                );
+                ensure!(!external, "missing {} diff hunks for {name}", language.name);
                 // Git can emit only mode headers for an unchanged file.
                 continue;
             }
@@ -353,6 +265,14 @@ fn verify(file: &FileDiff, source: &str, name: &str, scopes: &[Range]) -> Result
 mod tests {
     use super::*;
 
+    const LANGUAGE: Language<'static> = Language {
+        name: "test",
+        extension: ".rs",
+        output: "target/",
+        extra_inputs: &[],
+        global: &|path| path.ends_with("Cargo.toml"),
+    };
+
     #[test]
     fn reject_stale_incomplete_and_out_of_workspace_rust_diffs() {
         for patch in [
@@ -363,10 +283,7 @@ mod tests {
             "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ invalid @@\n",
             "--- a/../other.rs\n+++ b/../other.rs\n@@ -1 +1 @@\n-x\n+y\n",
         ] {
-            assert!(
-                Changes::patch(patch, &[], Language::Rust).is_err(),
-                "{patch}"
-            );
+            assert!(Changes::patch(patch, &[], LANGUAGE).is_err(), "{patch}");
         }
     }
 
@@ -378,7 +295,7 @@ mod tests {
             "--- a/lib/Cargo.toml\n+++ b/lib/Cargo.toml\n@@ -1 +1 @@\n-a\n+b\n",
         ] {
             assert!(
-                Changes::patch(patch, &[], Language::Rust)
+                Changes::patch(patch, &[], LANGUAGE)
                     .unwrap()
                     .reason
                     .is_some(),

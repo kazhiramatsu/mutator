@@ -1,7 +1,7 @@
 //! cargo-mutants reports one aggregate verdict. Its unit of reuse is the
 //! workspace suite with the fingerprint of the cases covering this function.
 use crate::{
-    Candidate, Outcome, Row,
+    Candidate, Outcome,
     coverage::{self, ProfileMap},
     inputs,
 };
@@ -148,18 +148,26 @@ impl Cache {
             self.store.outcomes.remove(id);
         }
     }
+}
 
-    pub fn plan<'a>(&self, selected: &[&'a Candidate]) -> Result<Vec<Row<'a>>> {
-        let mut rows =
-            mutator_runner::plan_rows(selected, &self.store.outcomes, |c| self.store.stamp(&c.id))?;
-        for row in &mut rows {
-            row.covered_by = self
-                .store
-                .profile
-                .evidence
-                .get(row.id)
-                .map(|e| e.tests.clone());
-        }
-        Ok(rows)
+impl mutator_adapter::History for Cache {
+    fn outcomes(&self) -> &BTreeMap<String, Verdict> {
+        &self.store.outcomes
+    }
+    fn stamp(&self, site: &Candidate) -> &str {
+        self.store.stamp(&site.id)
+    }
+    fn coverage(&self, id: &str) -> Option<&[String]> {
+        self.store
+            .profile
+            .evidence
+            .get(id)
+            .map(|e| e.tests.as_slice())
+    }
+    fn coverage_pending(&self) -> bool {
+        self.pending
+    }
+    fn needs_baseline(&self) -> bool {
+        self.measured
     }
 }

@@ -11,7 +11,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 pub use mutator_runner::SwitchStats as Stats;
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::BTreeMap,
     fs,
     path::{Component, Path},
     process::Command,
@@ -25,27 +25,20 @@ pub struct Engine {
     pub all: Filter,
 }
 
-fn copy_workspace(
-    root: &Path,
-    candidates: &[&Candidate],
-    names: &[&str],
-) -> Result<BTreeMap<String, String>> {
+fn copy_workspace(root: &Path, candidates: &[&Candidate]) -> Result<BTreeMap<String, String>> {
     for config in [".cargo/mutants.toml", ".config/nextest.toml"] {
         ensure!(
             !Path::new(config).try_exists()?,
             "custom {config} is unsupported"
         );
     }
-    let pending: HashSet<_> = names.iter().copied().collect();
     let mut files = BTreeMap::<&str, Vec<_>>::new();
     for &c in candidates {
-        if pending.contains(c.name.as_str()) {
-            files.entry(&c.file).or_default().push(c);
-        }
+        files.entry(&c.file).or_default().push(c);
     }
     let mut ids = BTreeMap::new();
     let cwd = std::env::current_dir()?.canonicalize()?;
-    for name in mutator_runner::workspace_files(mutator_runner::Language::Rust)? {
+    for name in mutator_runner::workspace_files(crate::language::LANGUAGE)? {
         let path = Path::new(&name);
         ensure!(
             path.components().all(|c| matches!(c, Component::Normal(_))),
@@ -108,12 +101,12 @@ fn tests(root: &Path) -> Command {
 }
 
 impl Engine {
-    pub fn prepare(candidates: &[&Candidate], names: &[&str], stats: &mut Stats) -> Result<Self> {
+    pub fn prepare(candidates: &[&Candidate], stats: &mut Stats) -> Result<Self> {
         let dir = tempfile::Builder::new()
             .prefix("cargo-mutator-")
             .tempdir()?;
         let root = dir.path().canonicalize()?;
-        let ids = copy_workspace(&root, candidates, names)?;
+        let ids = copy_workspace(&root, candidates)?;
         stats.instrumented = ids.len();
         let meta = read(cargo(&root).args(["metadata", "--format-version=1"]))?;
         stats.builds += 1;

@@ -173,12 +173,10 @@ pub fn digest(value: &impl serde::Serialize) -> String {
         .to_string()
 }
 
-pub fn workspace_files(language: Language) -> Result<BTreeSet<String>> {
+pub fn workspace_files(language: Language<'_>) -> Result<BTreeSet<String>> {
     let tracked = read(Command::new("git").args(["ls-files", "--cached", "-z", "--", "."]))?;
     let mut paths: BTreeSet<_> = tracked.split_terminator('\0').map(str::to_owned).collect();
     paths.extend(changes::untracked(language)?);
-    if language == Language::Rust {
-        paths.insert("Cargo.lock".into());
-    }
+    paths.extend(language.extra_inputs.iter().map(|path| (*path).to_owned()));
     Ok(paths)
 }

@@ -1,4 +1,4 @@
-use super::{Record, Runner, baseline, checked};
+use super::{Batch, Record, Runner, baseline, checked};
 use anyhow::Result;
 use mutator_runner::{Language, read};
 use std::{fs, num::NonZeroUsize, path::Path, process::Command};
@@ -12,16 +12,29 @@ fn python() -> Command {
 }
 
 impl Runner for Mutmut {
-    const LANGUAGE: Language = Language::Python;
-    const NAME: &str = "mutmut";
-    const NEEDS_COVERAGE: bool = false;
-    fn version() -> Result<String> {
+    fn language(&self) -> Language<'_> {
+        super::language::PYTHON
+    }
+    fn name(&self) -> &str {
+        "mutmut"
+    }
+    fn generated(&self, path: &str) -> bool {
+        path.split('/')
+            .any(|part| matches!(part, "__pycache__" | ".pytest_cache"))
+    }
+    fn version(&self) -> Result<String> {
         read(python().arg("version"))
     }
-    fn baseline(_: &Path) -> Result<bool> {
+    fn baseline(&self, _: &Path) -> Result<bool> {
         baseline(python().arg("baseline"))
     }
-    fn collect(dir: &Path, jobs: NonZeroUsize, ids: Option<&[&str]>) -> Result<Vec<Record>> {
+    fn collect(
+        &self,
+        dir: &Path,
+        jobs: NonZeroUsize,
+        batch: Option<Batch<'_>>,
+    ) -> Result<Vec<Record>> {
+        let ids = batch.map(|batch| batch.ids);
         let request = dir.join("request.json");
         let output = dir.join(if ids.is_some() {
             "run.json"
