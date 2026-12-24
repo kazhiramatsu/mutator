@@ -176,12 +176,8 @@ impl Cache {
                 );
             }
         }
-        fs::create_dir_all(".mutator")?;
-        let mut tmp = tempfile::NamedTempFile::new_in(".mutator")?;
         self.store.baseline.clone_from(&self.exact);
-        serde_json::to_writer(&mut tmp, &self.store)?;
-        tmp.persist(&self.path)?;
-        Ok(())
+        mutator_runner::save_cache(&self.path, &self.store)
     }
 }
 

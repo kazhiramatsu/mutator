@@ -105,3 +105,65 @@ fn coverage_replaces_remeasured_hits_and_deduplicates_in_encounter_order() {
         }]
     );
 }
+
+#[test]
+fn aggregate_reuse_matches_single_suite_plans() {
+    use mutator_core::{Aggregate, reusable_aggregates};
+    // Each ID has its own test, even when two mutants share a function.
+    // Vary current stamps independently of the previous results.
+    for (file, scope) in [("f", "s"), ("g", "s"), ("f", "t")] {
+        for status in ["Killed", "Survived"] {
+            for stamp in ["v1", "v2"] {
+                for other in ["v1", "v2"] {
+                    let killers = if status == "Killed" {
+                        vec!["a"]
+                    } else {
+                        vec![]
+                    };
+                    let data: PlanInput = serde_json::from_value(json!({
+                        "toolVersion": "v", "envHash": "e", "staticKeys": [],
+                        "mutants": [
+                            {"key":"m", "file":"f", "scope":{"id":"s", "hash":stamp}},
+                            {"key":"n", "file":file, "scope":{"id":scope, "hash":other}}
+                        ],
+                        "tests": [
+                            {"id":"a", "durationMs":0, "fingerprint":stamp},
+                            {"id":"b", "durationMs":0, "fingerprint":other}
+                        ],
+                        "coverage": {"m":["a"], "n":["b"]},
+                        "previous": {
+                            "toolVersion":"v", "envHash":"e",
+                            "tests":[{"id":"a", "durationMs":0, "fingerprint":"v1"}],
+                            "results":[{
+                                "key":"m", "file":"f", "scopeId":"s", "scopeHash":"v1",
+                                "status":status, "killedBy":killers, "coveredBy":["a"]
+                            }]
+                        }
+                    }))
+                    .unwrap();
+                    let expected: Vec<_> = plan(&data)
+                        .into_iter()
+                        .map(|decision| matches!(decision, Decision::Reuse { .. }))
+                        .collect();
+                    assert_eq!(
+                        reusable_aggregates(&[
+                            Aggregate {
+                                file: "f",
+                                scope_id: "s",
+                                stamp,
+                                previous: Some("v1")
+                            },
+                            Aggregate {
+                                file,
+                                scope_id: scope,
+                                stamp: other,
+                                previous: None
+                            }
+                        ]),
+                        expected
+                    );
+                }
+            }
+        }
+    }
+}

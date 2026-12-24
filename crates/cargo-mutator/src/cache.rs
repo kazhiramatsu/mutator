@@ -128,10 +128,7 @@ impl Cache {
         let mut results = std::mem::take(&mut self.store.outcomes);
         results.retain(|id, v| v.stamp == self.store.stamp(id));
         self.store.outcomes = results;
-        let mut tmp = tempfile::NamedTempFile::new_in("target/mutator")?;
-        serde_json::to_writer(&mut tmp, &self.store)?;
-        tmp.persist(self.mode.file())?;
-        Ok(())
+        mutator_runner::save_cache(Path::new(self.mode.file()), &self.store)
     }
 
     pub fn record(&mut self, id: &str, outcome: Outcome, killed_by: &[String]) {

@@ -14,6 +14,31 @@ impl MutantResult {
     }
 }
 
+/// A runner with one private suite per mutant uses the same stamp for the
+/// suite and the enclosing scope. Only confirmed kills and misses qualify.
+pub struct Aggregate<'a> {
+    pub file: &'a str,
+    pub scope_id: &'a str,
+    pub stamp: &'a str,
+    pub previous: Option<&'a str>,
+}
+
+/// Specialization of plan for independent aggregate verdicts. With exactly
+/// one covering suite, an unchanged stamp proves both the killer and the
+/// complete coverage set. Keep Index's last stamp per scope for mixed inputs.
+pub fn reusable_aggregates(sites: &[Aggregate<'_>]) -> Vec<bool> {
+    let uniform = sites.windows(2).all(|pair| pair[0].stamp == pair[1].stamp);
+    if uniform {
+        return sites.iter().map(|s| s.previous == Some(s.stamp)).collect();
+    }
+    let scope = |s: &Aggregate<'_>| format!("{}#{}", s.file, s.scope_id);
+    let current: HashMap<_, _> = sites.iter().map(|s| (scope(s), s.stamp)).collect();
+    sites
+        .iter()
+        .map(|s| s.previous == Some(s.stamp) && current[&scope(s)] == s.stamp)
+        .collect()
+}
+
 /// Plan one execution, conservatively invalidating any test that touched changed code.
 pub fn plan(input: &PlanInput) -> Vec<Decision<'_>> {
     plan_with_related(input, &|_, _| true)

@@ -8,6 +8,8 @@ use mutator_core::diff::Range;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeSet, HashMap},
+    io::{BufWriter, Write},
+    path::Path,
     process::Command,
 };
 
@@ -171,6 +173,21 @@ pub fn digest(value: &impl serde::Serialize) -> String {
     blake3::hash(&serde_json::to_vec(value).expect("serializable fingerprint"))
         .to_hex()
         .to_string()
+}
+
+/// Batch the serializer's small writes. Flush before the atomic rename so a
+/// delayed I/O error cannot replace a valid snapshot with a truncated one.
+pub fn save_cache(path: &Path, snapshot: &impl Serialize) -> Result<()> {
+    let dir = path.parent().context("cache path has no parent")?;
+    std::fs::create_dir_all(dir)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    {
+        let mut out = BufWriter::with_capacity(64 * 1024, &mut tmp);
+        serde_json::to_writer(&mut out, snapshot)?;
+        out.flush()?;
+    }
+    tmp.persist(path)?;
+    Ok(())
 }
 
 pub fn workspace_files(language: Language<'_>) -> Result<BTreeSet<String>> {

@@ -299,6 +299,7 @@ dependencies = [
  "mutator-core",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

@@ -66,13 +66,18 @@ impl Changes {
     }
 
     pub fn since(revision: &str, candidates: &[Candidate], language: Language<'_>) -> Result<Self> {
-        let reference = git(&[
-            "rev-parse",
-            "--verify",
-            "--end-of-options",
-            &format!("{revision}^{{commit}}"),
-        ])?;
-        let base = git(&["merge-base", "HEAD", reference.trim()])?;
+        // HEAD is its own merge base. The common case needs only git diff.
+        let base = if revision == "HEAD" {
+            "HEAD".to_owned()
+        } else {
+            let reference = git(&[
+                "rev-parse",
+                "--verify",
+                "--end-of-options",
+                &format!("{revision}^{{commit}}"),
+            ])?;
+            git(&["merge-base", "HEAD", reference.trim()])?
+        };
         let text = git(&[
             "diff",
             "--no-color",

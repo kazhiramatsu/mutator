@@ -8,7 +8,7 @@ use mutator_runner::{
     Candidate, Language, Outcome, Report, Row, Verdict, changes::Changes, plan_rows,
 };
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fmt,
 };
 
@@ -90,7 +90,7 @@ pub trait Adapter {
 }
 
 fn reconcile(rows: &mut [Row<'_>], values: Vec<Observation>) -> Result<()> {
-    let mut by_id = BTreeMap::new();
+    let mut by_id = HashMap::with_capacity(values.len());
     for value in values {
         ensure!(
             value.outcome == Outcome::CaughtMutant || value.killed_by.is_empty(),
@@ -127,7 +127,7 @@ pub fn run(adapter: &mut impl Adapter, opts: Options) -> Result<u8> {
 fn drive(adapter: &mut impl Adapter, opts: Options) -> Result<u8> {
     let inventory = adapter.discover()?;
     let sites = inventory.as_ref();
-    let mut ids = BTreeSet::new();
+    let mut ids = HashSet::with_capacity(sites.len());
     for site in sites {
         ensure!(
             !site.id.is_empty() && ids.insert(&site.id),
@@ -135,6 +135,7 @@ fn drive(adapter: &mut impl Adapter, opts: Options) -> Result<u8> {
             site.id
         );
     }
+    drop(ids);
     let language = adapter.language();
     let changes = match opts.selection {
         Selection::All => Changes::full("--all"),

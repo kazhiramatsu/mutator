@@ -5,7 +5,7 @@ pub mod diff;
 mod model;
 mod planner;
 pub use model::*;
-pub use planner::{plan, plan_with_related};
+pub use planner::{Aggregate, plan, plan_with_related, reusable_aggregates};
 
 use std::collections::{HashMap, HashSet};
 
