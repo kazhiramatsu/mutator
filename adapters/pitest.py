@@ -97,16 +97,67 @@ def read_report(path, pending):
     return records
 
 
-def pit_args(request, directory):
-    return [
-        GOAL,
-        "-DoutputFormats=XML",
-        "-DtimestampedReports=false",
-        "-DwithHistory=false",
-        "-DfailWhenNoMutations=false",
-        f"-Dthreads={request['jobs']}",
-        f"-DreportsDirectory={directory}",
-    ]
+def run_pit(request, directory, *, tests=(), pending=None):
+    """Control the CLI execution without changing the project's POM or its CI gates."""
+    pom = ET.parse("pom.xml")
+    project = pom.getroot()
+    ns = project.tag.removesuffix("project")
+    if ns:
+        ET.register_namespace("", ns[1:-1])
+
+    def child(node, name):
+        existing = node.find(ns + name)
+        return existing if existing is not None else ET.SubElement(node, ns + name)
+
+    plugins = child(child(project, "build"), "plugins")
+    for plugin in plugins.findall(ns + "plugin"):
+        if (plugin.findtext(ns + "groupId") == "org.pitest"
+                and plugin.findtext(ns + "artifactId") == "pitest-maven"):
+            break
+    else:
+        plugin = ET.SubElement(plugins, ns + "plugin")
+        for name, part in zip(("groupId", "artifactId", "version"), GOAL.split(":")):
+            child(plugin, name).text = part
+
+    # Execution-level settings take precedence over plugin defaults, including
+    # inherited settings. Leave mutator selection and test plugins intact.
+    executions = child(plugin, "executions")
+    for execution in executions.findall(ns + "execution"):
+        if execution.findtext(ns + "id") == "default-cli":
+            break
+    else:
+        execution = ET.SubElement(executions, ns + "execution")
+        child(execution, "id").text = "default-cli"
+    config = child(execution, "configuration")
+    settings = {
+        "outputFormats": "XML",
+        "reportsDirectory": str(directory),
+        "timestampedReports": "false",
+        "dryRun": "true" if pending is None else "false",
+        "withHistory": "false",
+        "failWhenNoMutations": "false",
+        "threads": str(request["jobs"]),
+        # The host determines the exit status from the selected batch.
+        "mutationThreshold": "0",
+        "coverageThreshold": "0",
+        "testStrengthThreshold": "0",
+        "maxSurviving": "-1",
+    }
+    for name, value in settings.items():
+        setting = child(config, name)
+        setting.clear()
+        setting.set("combine.self", "override")
+        setting.text = value
+
+    # Keep basedir, parent resolution and project-relative paths unchanged.
+    with tempfile.NamedTemporaryFile(dir=".", suffix=".xml", delete=False) as tmp:
+        path = Path(tmp.name)
+    try:
+        pom.write(path, encoding="utf-8", xml_declaration=True)
+        selection = filters(request["inventory"], pending) if pending is not None else ()
+        return maven("-f", str(path), *tests, GOAL, *selection)
+    finally:
+        path.unlink(missing_ok=True)
 
 
 def baseline(request):
@@ -117,7 +168,7 @@ def baseline(request):
     # Run Surefire and PIT's dry run in the same JVM. A partial cache hit
     # only needs Surefire because the host already has the inventory.
     directory = Path(request["workDir"], "inventory")
-    result = maven(*tests, *pit_args(request, directory), "-Dpit.dryRun=true")
+    result = run_pit(request, directory, tests=tests)
     if result.returncode:
         # Distinguish a failing original suite (exit 4) from a PIT failure.
         # A retry can only classify the error, never authorize execution.
@@ -135,14 +186,12 @@ def collect(request):
         directory = Path(request["workDir"], "inventory")
         report = directory / "mutations.xml"
         if not report.is_file():  # Hosts without discovery prefetch.
-            maven(*pit_args(request, directory), "-Dpit.dryRun=true").check_returncode()
+            run_pit(request, directory).check_returncode()
         return read_report(report, None)
 
     pending = set(request["ids"])
     with tempfile.TemporaryDirectory(dir=request["workDir"]) as directory:
-        maven(
-            *pit_args(request, directory), *filters(request["inventory"], pending)
-        ).check_returncode()
+        run_pit(request, directory, pending=pending).check_returncode()
         return read_report(Path(directory, "mutations.xml"), pending)
 
 

@@ -167,6 +167,22 @@ def check(root, binary):
         }[mutation.attrib["status"]]
     for report in (full, warm):
         assert {m["id"]: m["outcome"] for m in report["mutants"]} == native
+    configured = POM.replace("</project>", """  <build><plugins><plugin>
+    <groupId>org.pitest</groupId><artifactId>pitest-maven</artifactId><version>1.31.1</version>
+    <configuration>
+      <outputFormats><param>HTML</param></outputFormats>
+      <timestampedReports>true</timestampedReports>
+      <reportsDirectory>target/custom-pit</reportsDirectory>
+      <mutationThreshold>100</mutationThreshold><maxSurviving>0</maxSurviving>
+    </configuration>
+  </plugin></plugins></build>
+</project>""")
+    (root / "pom.xml").write_text(configured)
+    gated = run(2, "--all")
+    assert (gated["reused"], gated["run"]) == (0, 6), gated
+    assert {m["id"]: m["outcome"] for m in gated["mutants"]} == native
+    assert (root / "pom.xml").read_text() == configured
+    assert not (root / "target/custom-pit").exists()
     test.write_text(TEST.replace("assertEquals(4", "assertEquals(5"))
     run(4)
     print(
@@ -174,8 +190,22 @@ def check(root, binary):
     )
 
 
+def build_host():
+    output = subprocess.check_output([
+        "cargo", "build", "--locked", "-p", "script-mutator", "--bin",
+        "mutator-exec", "--message-format=json-render-diagnostics",
+    ])
+    for line in output.splitlines():
+        artifact = json.loads(line)
+        if (artifact["reason"] == "compiler-artifact"
+                and artifact["target"]["name"] == "mutator-exec"
+                and artifact["executable"]):
+            return Path(artifact["executable"])
+    raise RuntimeError("Cargo did not report a mutator-exec executable")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tools:
         check_fingerprint(Path(tools))
     with tempfile.TemporaryDirectory() as project:
-        check(Path(project), Path(sys.argv[1]).resolve())
+        check(Path(project), Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else build_host())

@@ -37,6 +37,12 @@ method descriptor, mutator and instruction indexes. Method scopes span the
 first through last mutation line for each overload. Edits outside known
 scopes and changes to tests, resources or Maven settings select all candidates.
 
+The adapter writes a temporary POM next to `pom.xml` to configure PIT's
+`default-cli` execution. It requests XML in a private directory and disables
+PIT score thresholds for discovery and execution. The host determines
+the exit status from the selected verdicts. The original POM and its CI
+thresholds stay unchanged. The module directory must be writable.
+
 PIT narrows execution by class and excluded method names. Overloads, shared
 method names and `--scope node` can cause PIT to execute additional mutations.
 Only the requested IDs are reported or cached. The report's `run` counts
