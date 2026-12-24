@@ -2,13 +2,25 @@
 // JSON and materializing the call graph are confined to this test bridge.
 import { deepStrictEqual, ok } from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { resolve } from 'node:path';
 import * as ts from '../src/plan.ts';
 import * as diff from '../src/diff.ts';
 import type { PlanEntry, PlanInput } from '../src/types.ts';
 
 const enabled = process.env.MUTATOR_RUST_CHECK === '1';
-const binary = resolve(process.env.CARGO_TARGET_DIR ?? 'target', 'debug/examples', process.platform === 'win32' ? 'planner.exe' : 'planner');
+const binary = enabled ? buildPlanner() : undefined;
+
+function buildPlanner(): string {
+  const output = execFileSync('cargo', [
+    'build', '--locked', '-p', 'mutator-core', '--example', 'planner', '--message-format=json-render-diagnostics',
+  ], { encoding: 'utf8' });
+  for (const line of output.trim().split('\n')) {
+    const artifact = JSON.parse(line);
+    if (artifact.reason === 'compiler-artifact' && artifact.target.name === 'planner' && artifact.executable) {
+      return artifact.executable;
+    }
+  }
+  throw new Error('Cargo did not report a planner executable');
+}
 
 function rust(request: unknown): unknown {
   const input = JSON.stringify(request, (_, v: unknown) => {
@@ -16,6 +28,7 @@ function rust(request: unknown): unknown {
     if (v instanceof Map) return Object.fromEntries(v);
     return v;
   });
+  ok(binary);
   return JSON.parse(execFileSync(binary, { input, encoding: 'utf8' }));
 }
 

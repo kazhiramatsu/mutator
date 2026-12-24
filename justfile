@@ -7,7 +7,6 @@ rust-test:
     cargo test --workspace --locked
 
 rust-parity:
-    cargo build --locked -p mutator-core --example planner
     MUTATOR_RUST_CHECK=1 pnpm exec vitest run packages/core/test/plan.test.ts packages/core/test/diff.test.ts
 
 # Requires cargo-mutants, cargo-nextest and LLVM coverage tools for the active rustc.
@@ -35,5 +34,4 @@ php-e2e:
 
 # Requires Java 21, Maven and Python 3. Runs PIT in a temporary single-module project.
 pitest-e2e:
-    cargo build --locked -p script-mutator --bin mutator-exec
-    python3 -B adapters/test_pitest.py target/debug/mutator-exec
+    python3 -B adapters/test_pitest.py
