@@ -10,6 +10,7 @@ anyhow = "1"
 blake3 = "1"
 clap = { version = "4", features = ["derive"] }
 mutator-core = { path = "../mutator-core" }
+mutator-runner = { path = "../mutator-runner" }
 proc-macro2 = { version = "1", features = ["span-locations"] }
 quote = "1"
 regex = "1"

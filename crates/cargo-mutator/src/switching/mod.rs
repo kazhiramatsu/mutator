@@ -3,13 +3,13 @@
 mod instrument;
 
 use crate::{
-    Candidate, Outcome, inputs,
+    Candidate, Outcome,
     nextest::{self, Catalog, Filter},
     read,
     runner::Run,
 };
 use anyhow::{Context, Result, ensure};
-use serde::Serialize;
+pub use mutator_runner::SwitchStats as Stats;
 use std::{
     collections::{BTreeMap, HashSet},
     fs,
@@ -17,14 +17,6 @@ use std::{
     process::Command,
 };
 use tempfile::TempDir;
-
-#[derive(Default, Serialize)]
-pub struct Stats {
-    pub builds: usize,
-    pub instrumented: usize,
-    pub confirmed: usize,
-    pub fallback: usize,
-}
 
 pub struct Engine {
     dir: TempDir,
@@ -53,7 +45,7 @@ fn copy_workspace(
     }
     let mut ids = BTreeMap::new();
     let cwd = std::env::current_dir()?.canonicalize()?;
-    for name in inputs::workspace_files()? {
+    for name in mutator_runner::workspace_files(mutator_runner::Language::Rust)? {
         let path = Path::new(&name);
         ensure!(
             path.components().all(|c| matches!(c, Component::Normal(_))),

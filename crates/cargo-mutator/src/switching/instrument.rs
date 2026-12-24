@@ -1,6 +1,7 @@
 //! Generate each arm from the untouched body so even overlapping mutations
 //! (e.g. replacing a function and a nested operator) stay independent.
-use crate::{Candidate, inputs, runner::Position};
+use crate::{Candidate, inputs};
+use mutator_runner::Position;
 use quote::ToTokens;
 use std::{collections::BTreeMap, ops::Range};
 use syn::{spanned::Spanned, visit_mut::VisitMut};

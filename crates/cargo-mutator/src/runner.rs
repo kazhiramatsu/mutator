@@ -1,7 +1,7 @@
 use crate::{nextest, read};
 use anyhow::{Context, Result, bail, ensure};
-use mutator_core::diff::Range;
-use serde::{Deserialize, Serialize};
+use mutator_runner::{Candidate, Outcome, identify};
+use serde::Deserialize;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
@@ -9,91 +9,6 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
 };
-
-#[derive(Deserialize)]
-pub struct Position {
-    pub line: usize,
-    pub column: usize,
-}
-
-#[derive(Deserialize)]
-pub struct Span {
-    pub start: Position,
-    pub end: Position,
-}
-
-impl Span {
-    // cargo-mutants intersects inclusive source lines. Half-open line intervals
-    // avoid conflating its columns with JavaScript's UTF-16 offsets.
-    fn lines(&self) -> Range {
-        Range {
-            start: self.start.line,
-            end: self.end.line + 1,
-        }
-    }
-}
-
-#[derive(Deserialize)]
-pub struct Function {
-    function_name: String,
-    pub span: Span,
-}
-
-#[derive(Deserialize)]
-pub struct Candidate {
-    #[serde(skip)]
-    pub id: String,
-    pub name: String,
-    pub file: String,
-    package: String,
-    pub genre: String,
-    pub replacement: String,
-    pub span: Span,
-    pub function: Option<Function>,
-}
-
-impl Candidate {
-    pub fn node(&self) -> Range {
-        self.span.lines()
-    }
-    pub fn scope(&self) -> Range {
-        self.function
-            .as_ref()
-            .map_or_else(|| self.node(), |f| f.span.lines())
-    }
-    pub fn scope_id(&self) -> &str {
-        self.function
-            .as_ref()
-            .map_or(&self.id, |f| &f.function_name)
-    }
-}
-
-// cargo-mutants uses current coordinates for --re. Keep those names for
-// execution and use an occurrence number within the function for storage.
-fn identify(candidates: &mut [Candidate]) -> Result<()> {
-    let mut sites: Vec<_> = candidates.iter_mut().collect();
-    sites.sort_by_key(|c| (c.span.start.line, c.span.start.column));
-    let mut counts = HashMap::<_, usize>::new();
-    for c in sites {
-        let prefix = format!("{}:{}:{}: ", c.file, c.span.start.line, c.span.start.column);
-        let description = c
-            .name
-            .strip_prefix(&prefix)
-            .context("missing cargo-mutants location")?;
-        let base = serde_json::to_string(&(
-            &c.package,
-            &c.file,
-            c.function.as_ref().map(|f| &f.function_name),
-            &c.genre,
-            description,
-            &c.replacement,
-        ))?;
-        let ordinal = counts.entry(base.clone()).or_default();
-        c.id = format!("{}-{ordinal}", blake3::hash(base.as_bytes()).to_hex());
-        *ordinal += 1;
-    }
-    Ok(())
-}
 
 fn command(filter: Option<&str>, diff: Option<&Path>) -> Command {
     let mut cmd = Command::new("cargo");
@@ -179,14 +94,6 @@ fn filtered_command(filter: Option<&str>, requested: &[&str], dir: &Path) -> Res
         "cargo-mutants filter did not select the requested mutants"
     );
     Ok(command(Some(re), diff))
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
-pub enum Outcome {
-    CaughtMutant,
-    MissedMutant,
-    Unviable,
-    Timeout,
 }
 
 #[derive(Deserialize)]

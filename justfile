@@ -13,3 +13,9 @@ rust-parity:
 # Requires cargo-mutants, cargo-nextest and LLVM coverage tools for the active rustc.
 cargo-e2e:
     cargo test -p cargo-mutator --locked --features e2e --test cargo
+
+# Run the embedded Go inventory helper and temporary-module integration tests.
+go-e2e:
+    test -z "$(gofmt -l crates/go-mutator/src/inventory.go)"
+    go vet crates/go-mutator/src/inventory.go
+    cargo test -p go-mutator --locked --features e2e --test go

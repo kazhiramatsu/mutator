@@ -1,20 +1,11 @@
 //! Separate source locations from syntax and keep unknown inputs global.
-use crate::{changes::untracked, read};
+use crate::read;
 use anyhow::{Result, ensure};
+pub use mutator_runner::digest;
+use mutator_runner::{Language, workspace_files};
 use quote::ToTokens;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fs,
-    path::Path,
-    process::Command,
-};
+use std::{collections::BTreeMap, fs, path::Path, process::Command};
 use syn::visit_mut::{self, VisitMut};
-
-pub fn digest(value: &impl serde::Serialize) -> String {
-    blake3::hash(&serde_json::to_vec(value).expect("serializable fingerprint"))
-        .to_hex()
-        .to_string()
-}
 
 pub struct Inputs {
     pub exact: String,
@@ -104,14 +95,6 @@ fn syntax(bytes: &[u8], coverage: bool) -> Option<(String, String, Vec<Body>)> {
     Some((tree, digest(&file.to_token_stream().to_string()), parts.0))
 }
 
-pub fn workspace_files() -> Result<BTreeSet<String>> {
-    let tracked = read(Command::new("git").args(["ls-files", "--cached", "-z", "--", "."]))?;
-    let mut paths: BTreeSet<_> = tracked.split_terminator('\0').map(str::to_owned).collect();
-    paths.extend(untracked()?);
-    paths.insert("Cargo.lock".into());
-    Ok(paths)
-}
-
 pub fn snapshot(key: &str, coverage: bool) -> Result<Inputs> {
     let tools = digest(&(
         "cargo-mutator-v2",
@@ -124,7 +107,7 @@ pub fn snapshot(key: &str, coverage: bool) -> Result<Inputs> {
     let mut tree = Vec::new();
     let mut global = Vec::new();
     let mut bodies = BTreeMap::new();
-    for name in workspace_files()? {
+    for name in workspace_files(Language::Rust)? {
         let path = Path::new(&name);
         ensure!(!path.is_symlink(), "cannot cache symlink: {name}");
         if !path.try_exists()? {

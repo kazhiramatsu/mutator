@@ -41,6 +41,8 @@ With `--nextest`, the runner uses a matching baseline pass and a named test fail
 
 The experimental `--switch` runner compiles eligible Rust variants together in a temporary workspace. Each variant replaces one span in the original function body. Nextest runs the same binaries first without a mutation and then with one active ID per process. A failure must include that ID's activation marker to count as a kill. Unconfirmed and unsupported candidates go back to cargo-mutants. Switched runs keep a separate verdict cache.
 
+The [Go adapter](../crates/go-mutator/README.md) shares Git diff validation, source ranges, mutation IDs, cached verdict planning and JSON reports with cargo mutator through `mutator-runner`. Go supplies the active source files, syntax tree and import graph. Each test package contributes to the fingerprint of every module package it can reach through ordinary or test imports. This is a conservative estimate of dependency, separate from the named failures observed in Go test events.
+
 ## instrument (inherited from stryker + improvements)
 
 - **Inherited**: mutation switching, self-rewriting lazy helpers, `globalThis` namespace, infinite-loop detection via hitLimit, static/perTest coverage split, automatic hoisting to the nearest placeable ancestor, `.name` preservation, equivalence reduction in `&&`/`||` contexts, reporting ignored mutants too

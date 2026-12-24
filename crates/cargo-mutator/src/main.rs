@@ -1,18 +1,16 @@
 //! Select Rust mutants with mutator-core and execute cargo-mutants candidates.
 #![forbid(unsafe_code)]
 mod cache;
-mod changes;
 mod coverage;
 mod inputs;
 mod nextest;
 mod runner;
 mod switching;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use clap::{Parser, ValueEnum};
 use mutator_core::diff::SelectMode;
-use runner::{Candidate, Outcome};
-use serde::Serialize;
+use mutator_runner::{Candidate, Language, Outcome, Report, Row, changes, read};
 use std::{
     env, fs,
     path::PathBuf,
@@ -68,50 +66,6 @@ struct Args {
     jobs: Option<std::num::NonZeroUsize>,
 }
 
-fn read(command: &mut Command) -> Result<String> {
-    let output = command
-        .output()
-        .with_context(|| format!("running {command:?}"))?;
-    ensure!(
-        output.status.success(),
-        "{command:?} failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    Ok(String::from_utf8(output.stdout)?)
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Row<'a> {
-    id: &'a str,
-    name: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    covered_by: Option<Vec<String>>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    killed_by: Vec<String>,
-    #[serde(skip)]
-    prior_killers: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    nextest_filters: Vec<Vec<String>>,
-    decision: &'static str,
-    outcome: Option<Outcome>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Report<'a> {
-    total: usize,
-    selected: usize,
-    run: usize,
-    reused: usize,
-    missed: usize,
-    coverage_pending: bool,
-    full_reason: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    switching: Option<switching::Stats>,
-    mutants: Vec<Row<'a>>,
-}
-
 fn execute(args: Args) -> Result<u8> {
     let patch = args.diff.as_ref().map(fs::read_to_string).transpose()?;
     let manifest = read(Command::new("cargo").args([
@@ -130,7 +84,7 @@ fn execute(args: Args) -> Result<u8> {
     let changes = if args.all {
         changes::Changes::full("--all")
     } else if let Some(text) = patch {
-        match changes::Changes::patch(&text, &candidates) {
+        match changes::Changes::patch(&text, &candidates, Language::Rust) {
             Ok(c) => c,
             Err(e) => {
                 eprintln!("invalid diff: {e:#}");
@@ -138,7 +92,11 @@ fn execute(args: Args) -> Result<u8> {
             }
         }
     } else {
-        changes::Changes::since(args.since.as_deref().unwrap_or("HEAD"), &candidates)?
+        changes::Changes::since(
+            args.since.as_deref().unwrap_or("HEAD"),
+            &candidates,
+            Language::Rust,
+        )?
     };
     let selected: Vec<&Candidate> = candidates
         .iter()
