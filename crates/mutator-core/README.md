@@ -51,6 +51,9 @@ assert_eq!(plan(&input), [Decision::Run {
   and include removed tests among the IDs to discard. Set `input.coverage = Some(merged)`.
   Use `None` when coverage was unavailable. An empty map means the measurement found no hits.
 
+For callers in other languages, see [planner interoperability](interop.md) for a Python
+example, shared test cases and the proposed in-memory layout.
+
 ## Compare implementations
 
 From the repository root, `just rust-check` runs both sets of checks. For a Rust-only checkout,

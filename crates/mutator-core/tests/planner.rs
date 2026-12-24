@@ -1,6 +1,23 @@
 use mutator_core::{Decision, PlanInput, merge_coverage, plan, plan_with_related};
 use serde_json::json;
 
+#[test]
+fn portable_planner_fixtures() {
+    #[derive(serde::Deserialize)]
+    struct Case {
+        name: String,
+        input: PlanInput,
+        expected: serde_json::Value,
+    }
+
+    let cases: Vec<Case> = serde_json::from_str(include_str!("fixtures/plan.json")).unwrap();
+    assert!(!cases.is_empty());
+    for case in cases {
+        let actual = serde_json::to_value(plan(&case.input)).unwrap();
+        assert_eq!(actual, case.expected, "{}", case.name);
+    }
+}
+
 fn input() -> PlanInput {
     serde_json::from_value(json!({
         "toolVersion": "v", "envHash": "e", "staticKeys": [],

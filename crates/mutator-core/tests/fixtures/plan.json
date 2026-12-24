@@ -1,0 +1,56 @@
+[
+  {
+    "name": "test order, removed tests and previous result indices",
+    "input": {
+      "toolVersion": "v1", "envHash": "local", "staticKeys": [],
+      "mutants": [
+        {"key": "run", "file": "f", "scope": {"id": "a", "hash": "h"}},
+        {"key": "empty", "file": "f", "scope": {"id": "b", "hash": "h"}},
+        {"key": "cached", "file": "f", "scope": {"id": "c", "hash": "h"}}
+      ],
+      "tests": [
+        {"id": "\ue000", "fingerprint": "1", "durationMs": 1.5},
+        {"id": "😀", "fingerprint": "2", "durationMs": 1.5}
+      ],
+      "coverage": {"run": ["\ue000", "😀", "\ue000"], "empty": [], "cached": ["😀"]},
+      "previous": {
+        "toolVersion": "v1", "envHash": "local",
+        "tests": [
+          {"id": "removed", "fingerprint": "3", "durationMs": 2},
+          {"id": "😀", "fingerprint": "2", "durationMs": 1.5},
+          {"id": "\ue000", "fingerprint": "1", "durationMs": 1.5}
+        ],
+        "results": [
+          {
+            "key": "cached", "file": "f", "scopeId": "c", "scopeHash": "h",
+            "status": "Killed", "killedBy": ["😀"], "coveredBy": ["😀", "removed"], "matrix": true
+          }
+        ]
+      }
+    },
+    "expected": [
+      {"kind": "run", "tests": ["😀", "\ue000"], "isStatic": false, "timeoutMs": 5005.0},
+      {"kind": "noCoverage"},
+      {"kind": "reuse", "previousIndex": 0, "dropMatrix": true}
+    ]
+  },
+  {
+    "name": "coverage unavailable",
+    "input": {
+      "toolVersion": "v1", "envHash": "local", "staticKeys": [],
+      "mutants": [{"key": "m", "file": "f", "scope": {"id": "a", "hash": "h"}}],
+      "tests": [{"id": "t", "fingerprint": "1", "durationMs": 2}]
+    },
+    "expected": [{"kind": "run", "tests": ["t"], "isStatic": false, "timeoutMs": 5003.0}]
+  },
+  {
+    "name": "coverage measured with no hits",
+    "input": {
+      "toolVersion": "v1", "envHash": "local", "staticKeys": [],
+      "mutants": [{"key": "m", "file": "f", "scope": {"id": "a", "hash": "h"}}],
+      "tests": [{"id": "t", "fingerprint": "1", "durationMs": 2}],
+      "coverage": {}
+    },
+    "expected": [{"kind": "noCoverage"}]
+  }
+]
