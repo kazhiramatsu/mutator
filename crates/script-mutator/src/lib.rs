@@ -136,7 +136,7 @@ trait Runner {
         usize::MAX
     }
     fn version(&self) -> Result<String>;
-    fn baseline(&self, dir: &Path) -> Result<bool>;
+    fn baseline(&self, dir: &Path, discovery_pending: bool) -> Result<bool>;
     fn collect(
         &self,
         dir: &Path,
@@ -257,7 +257,11 @@ impl Adapter for Project<'_> {
     }
 
     fn baseline(&mut self, _: bool) -> Result<()> {
-        if !self.measured && !self.runner.baseline(self.tmp.path())? {
+        if !self.measured
+            && !self
+                .runner
+                .baseline(self.tmp.path(), self.store.sites.is_empty())?
+        {
             return Err(Abort(4).into());
         }
         self.measured = true;

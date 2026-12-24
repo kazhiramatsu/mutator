@@ -29,7 +29,10 @@ mutator-exec --all --cache-key local-v1 --json -- python3 "$PIT_ADAPTER"
 The example expects `src/main/java` with matching package paths, debug
 line numbers and tests that already work with PIT. The fixture uses JUnit 4.
 On cold discovery, even `--list` checks the original suite and runs PIT in
-dry-run mode to enumerate bytecode mutations. The ID includes the class,
+dry-run mode to enumerate bytecode mutations. Both goals share one Maven
+invocation. If it fails, the adapter checks the original suite separately
+to distinguish a baseline failure from a PIT error. Neither failure writes
+to the cache. The ID includes the class,
 method descriptor, mutator and instruction indexes. Method scopes span the
 first through last mutation line for each overload. Edits outside known
 scopes and changes to tests, resources or Maven settings select all candidates.
@@ -40,6 +43,11 @@ Only the requested IDs are reported or cached. The report's `run` counts
 pending IDs. Both survivors and uncovered mutations count as misses.
 Rotate `--cache-key` for changes to ignored files, resolved dependencies,
 external test data or environment. Use `--all` to include callers outside the diff.
+
+On a full cache hit with a standard Maven layout and `JAVA_HOME` set,
+the adapter fingerprints the launcher, Maven core JAR, JDK release, Java
+executable and runtime settings without launching a JVM. For custom startup
+files or unrecognized layouts it still queries `mvn --version`.
 
 ## Add an external runner
 
@@ -52,7 +60,7 @@ A nonzero process exit is a runner error. Include `protocol: 1` and the same
 
 | Operation | Additional request fields | Additional reply fields |
 | --- | --- | --- |
-| `describe` | None | `name`, `extension`, `globalPaths`, optional `baselineBeforeDiscovery` |
+| `describe` | None | `name`, `extension`, `globalPaths`, optional `baselineBeforeDiscovery` and `prefetchDiscovery` |
 | `fingerprint` | None | `stamp` identifying the adapter implementation, toolchain and settings |
 | `discover` | `workDir`, `jobs` | `records` with all candidate sites and optional `coveredBy` per site |
 | `baseline` | `workDir`, `jobs` | `passed` boolean for the unmodified suite |
@@ -81,6 +89,10 @@ A minimal discovery exchange uses the following objects.
   `jobs` is the requested worker limit. Set `baselineBeforeDiscovery` when
   discovery requires a passing suite or its coverage. A false `passed`
   returns exit 4. A preview never calls `execute`.
+- With both `baselineBeforeDiscovery` and `prefetchDiscovery` enabled, a
+  `baseline` request includes `discoveryPending: true` on a cold inventory.
+  The adapter may prepare files under `workDir` for the following `discover`
+  request. If the flag is absent, avoid precomputing the inventory.
 - `inventory` contains the full discovered site list without coverage.
   It is available even when the inventory came from cache. `ids` contains
   only pending mutations. Return sites in any order with exactly one

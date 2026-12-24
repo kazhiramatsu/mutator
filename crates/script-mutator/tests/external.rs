@@ -8,11 +8,12 @@ req = json.load(sys.stdin)
 op = req['op']
 assert req['protocol'] == 1
 with open('.mutator/log', 'a') as log:
-    print(op, file=log)
+    print("prefetch" if req.get("discoveryPending") else op, file=log)
 mode = os.environ.get('TEST_MODE')
 out = dict(protocol=1, op=op)
 if op == 'describe':
     out.update(name='toy', extension='.toy', globalPaths=['tests/', 'config'])
+    if mode == 'prefetch': out.update(baselineBeforeDiscovery=True, prefetchDiscovery=True)
 elif op == 'fingerprint':
     out.update(stamp=os.environ.get('TEST_VERSION', 'v1'))
 elif op == 'baseline':
@@ -166,4 +167,22 @@ fn external_inputs_are_independent_of_other_runners_cache_rules() {
     assert_eq!(run(root, &["--all"], "", 2)["run"], 2);
     fs::write(input, "two").unwrap();
     assert_eq!(run(root, &["--all"], "", 2)["run"], 2);
+}
+
+#[test]
+fn prefetch_only_when_the_baseline_needs_a_fresh_inventory() {
+    let temp = fixture();
+    let root = temp.path();
+    let log = root.join(".mutator/log");
+    assert_eq!(run(root, &[], "prefetch", 0)["run"], 1);
+    assert_eq!(
+        fs::read_to_string(&log).unwrap(),
+        "describe\nfingerprint\nprefetch\ndiscover\nexecute\nfingerprint\n"
+    );
+    fs::write(&log, "").unwrap();
+    assert_eq!(run(root, &["--all"], "prefetch", 2)["reused"], 1);
+    assert_eq!(
+        fs::read_to_string(log).unwrap(),
+        "describe\nfingerprint\nbaseline\nexecute\nfingerprint\n"
+    );
 }

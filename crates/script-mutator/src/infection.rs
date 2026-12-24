@@ -30,7 +30,7 @@ impl Runner for Infection {
                 Composer\InstalledVersions::getVersion('phpunit/phpunit');"#]))
     }
 
-    fn baseline(&self, dir: &Path) -> Result<bool> {
+    fn baseline(&self, dir: &Path, _: bool) -> Result<bool> {
         let mut cmd = Command::new("php");
         cmd.env("XDEBUG_MODE", "coverage")
             .args([

@@ -2,9 +2,12 @@
 
 import hashlib
 import json
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -94,25 +97,109 @@ def read_report(path, pending):
     return records
 
 
-def collect(request):
-    args = [
-        "test-compile",
+def pit_args(request, directory):
+    return [
         GOAL,
         "-DoutputFormats=XML",
         "-DtimestampedReports=false",
         "-DwithHistory=false",
         "-DfailWhenNoMutations=false",
         f"-Dthreads={request['jobs']}",
+        f"-DreportsDirectory={directory}",
     ]
-    pending = None
+
+
+def baseline(request):
+    tests = ["test", "-DfailIfNoTests=true"]
+    if not request.get("discoveryPending"):
+        return maven(*tests).returncode == 0
+
+    # Run Surefire and PIT's dry run in the same JVM. A partial cache hit
+    # only needs Surefire because the host already has the inventory.
+    directory = Path(request["workDir"], "inventory")
+    result = maven(*tests, *pit_args(request, directory), "-Dpit.dryRun=true")
+    if result.returncode:
+        # Distinguish a failing original suite (exit 4) from a PIT failure.
+        # A retry can only classify the error, never authorize execution.
+        if maven(*tests).returncode:
+            return False
+        result.check_returncode()
+    if not (directory / "mutations.xml").is_file():
+        raise ValueError("PIT did not produce an inventory")
+    return True
+
+
+def collect(request):
+    # The baseline already compiled the project and all its tests.
     if request["op"] == "discover":
-        args.append("-Dpit.dryRun=true")
-    else:
-        pending = set(request["ids"])
-        args.extend(filters(request["inventory"], pending))
+        directory = Path(request["workDir"], "inventory")
+        report = directory / "mutations.xml"
+        if not report.is_file():  # Hosts without discovery prefetch.
+            maven(*pit_args(request, directory), "-Dpit.dryRun=true").check_returncode()
+        return read_report(report, None)
+
+    pending = set(request["ids"])
     with tempfile.TemporaryDirectory(dir=request["workDir"]) as directory:
-        maven(*args, f"-DreportsDirectory={directory}").check_returncode()
+        maven(
+            *pit_args(request, directory), *filters(request["inventory"], pending)
+        ).check_returncode()
         return read_report(Path(directory, "mutations.xml"), pending)
+
+
+def fingerprint():
+    stamp = hashlib.sha256(Path(__file__).read_bytes())
+    # Standard Maven distributions ship their version in maven-core. Check
+    # the actual launcher, JDK and core instead of starting a JVM on every hit.
+    launcher = shutil.which("mvn")
+    if not launcher:
+        raise FileNotFoundError("mvn is required for PIT")
+    mvn = Path(launcher).resolve()
+    home = mvn.parent.parent
+    java_home = os.environ.get("JAVA_HOME")
+    cores = [
+        *home.glob("lib/maven-core-*.jar"),
+        *home.glob("maven/lib/maven-core-*.jar"),
+    ]
+    rc = (
+        Path("/etc/mavenrc"),
+        Path("/usr/local/etc/mavenrc"),
+        Path.home() / ".mavenrc",
+    )
+    jdk = Path(java_home).resolve() if java_home else None
+    if (
+        os.name != "posix"
+        or not jdk
+        or not (jdk / "release").is_file()
+        or not os.access(jdk / "bin/java", os.X_OK)
+        or len(cores) != 1
+        or os.environ.get("JAVACMD")
+        or any(p.exists() for p in rc)
+    ):
+        stamp.update(subprocess.check_output(["mvn", "--version"]))
+        return stamp.hexdigest()
+
+    for path in (mvn, cores[0], jdk / "release", jdk / "bin/java"):
+        stamp.update(os.fsencode(path))
+        stamp.update(path.read_bytes())
+    keys = (
+        "JAVA_TOOL_OPTIONS",
+        "JDK_JAVA_OPTIONS",
+        "_JAVA_OPTIONS",
+        "MAVEN_HOME",
+        "M2_HOME",
+        "MAVEN_OPTS",
+        "MAVEN_ARGS",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "TZ",
+    )
+    stamp.update(
+        json.dumps(
+            [os.uname(), time.tzname, [os.environ.get(k) for k in keys]]
+        ).encode()
+    )
+    return stamp.hexdigest()
 
 
 def handle(request):
@@ -124,14 +211,13 @@ def handle(request):
             "name": "pitest",
             "extension": ".java",
             "baselineBeforeDiscovery": True,
+            "prefetchDiscovery": True,
             "globalPaths": ["pom.xml", ".mvn/", "src/test/", "src/main/resources/"],
         }
     if op == "fingerprint":
-        stamp = hashlib.sha256(Path(__file__).read_bytes())
-        stamp.update(subprocess.check_output(["mvn", "--version"]))
-        return {"stamp": stamp.hexdigest()}
+        return {"stamp": fingerprint()}
     if op == "baseline":
-        return {"passed": maven("test", "-DfailIfNoTests=true").returncode == 0}
+        return {"passed": baseline(request)}
     if op in ("discover", "execute"):
         return {"records": collect(request)}
     raise ValueError(f"unknown operation {op}")

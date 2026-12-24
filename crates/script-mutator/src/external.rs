@@ -50,6 +50,8 @@ struct Description {
     global_paths: Vec<String>,
     #[serde(default)]
     baseline_before_discovery: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    prefetch_discovery: bool,
 }
 
 #[derive(Deserialize)]
@@ -70,6 +72,8 @@ struct Records {
 struct Work<'a> {
     work_dir: &'a Path,
     jobs: NonZeroUsize,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    discovery_pending: bool,
     #[serde(flatten)]
     batch: Option<Batch<'a>>,
 }
@@ -186,13 +190,14 @@ impl Runner for External {
         ensure!(!stamp.trim().is_empty(), "empty adapter fingerprint");
         Ok(digest(&(PROTOCOL, &self.command, &self.desc, stamp)))
     }
-    fn baseline(&self, dir: &Path) -> Result<bool> {
+    fn baseline(&self, dir: &Path, discovery_pending: bool) -> Result<bool> {
         let Baseline { passed } = request(
             &self.command,
             Op::Baseline,
             Work {
                 work_dir: dir,
                 jobs: self.jobs,
+                discovery_pending: discovery_pending && self.desc.prefetch_discovery,
                 batch: None,
             },
         )?;
@@ -218,6 +223,7 @@ impl Runner for External {
             Work {
                 work_dir: dir,
                 jobs,
+                discovery_pending: false,
                 batch,
             },
         )?;

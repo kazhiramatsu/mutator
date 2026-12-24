@@ -1,13 +1,15 @@
 """Compare incremental results with an unfiltered PIT run in a temporary Git project."""
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from unittest.mock import patch
 
-from pitest import GOAL
+from pitest import GOAL, fingerprint
 
 ADAPTER = Path(__file__).with_name("pitest.py").resolve()
 POM = """<project xmlns="http://maven.apache.org/POM/4.0.0">
@@ -46,6 +48,36 @@ public class CalcTest {
     @org.junit.Test public void inc() { org.junit.Assert.assertTrue(new Inc().inc(4) >= 0); }
 }
 """
+
+
+def check_fingerprint(root):
+    # The common cache-hit path should neither launch a JVM nor miss a
+    # toolchain upgrade in place.
+    (root / "bin").mkdir()
+    (root / "lib").mkdir()
+    mvn = root / "bin/mvn"
+    java = root / "bin/java"
+    core = root / "lib/maven-core-3.jar"
+    release = root / "release"
+    for f in (mvn, java, core, release):
+        f.write_bytes(b"v1")
+    java.chmod(0o755)
+    with (
+        patch.dict(os.environ, {"JAVA_HOME": str(root), "JAVACMD": ""}),
+        patch("shutil.which", return_value=str(mvn)),
+        patch("subprocess.check_output", return_value=b"version") as version,
+    ):
+        original = fingerprint()
+        if not version.called:  # mavenrc or a non-POSIX host uses the fallback.
+            for f in (mvn, java, core, release):
+                f.write_bytes(b"v2")
+                assert fingerprint() != original, f
+                f.write_bytes(b"v1")
+            assert fingerprint() == original
+            version.assert_not_called()
+        del os.environ["JAVA_HOME"]
+        fingerprint()
+        version.assert_called_with(["mvn", "--version"])
 
 
 def check(root, binary):
@@ -143,5 +175,7 @@ def check(root, binary):
 
 
 if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as tools:
+        check_fingerprint(Path(tools))
     with tempfile.TemporaryDirectory() as project:
         check(Path(project), Path(sys.argv[1]).resolve())

@@ -25,7 +25,7 @@ impl Runner for Mutmut {
     fn version(&self) -> Result<String> {
         read(python().arg("version"))
     }
-    fn baseline(&self, _: &Path) -> Result<bool> {
+    fn baseline(&self, _: &Path, _: bool) -> Result<bool> {
         baseline(python().arg("baseline"))
     }
     fn collect(
