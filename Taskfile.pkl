@@ -20,7 +20,7 @@ local test: Task = new {
   name = "test"
   description = "Run unit tests"
   cmd = "pnpm exec vitest run"
-  inputs = sources
+  inputs = sources + new Listing { "action.yml" }
 }
 
 local build: Task = new {

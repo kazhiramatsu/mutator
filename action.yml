@@ -70,13 +70,22 @@ runs:
         # One cache entry per run; restore from this ref first, then from the base branch.
         prefix="mutator-$RUNNER_OS-$(printf '%s' "$DIR" | tr -c 'A-Za-z0-9._-' _)"
         if [ -n "$SHARD" ]; then prefix="$prefix-shard-$(printf '%s' "$SHARD" | tr '/' '-')"; fi
+        # Two 192-character parts leave 128 characters for the SHA, run and attempt.
+        # Apply the same shortening to both the saved key and lookup prefixes.
+        key_part() {
+          if [ "${#1}" -le 192 ]; then printf '%s' "$1"
+          else printf '%s' "$1" | git hash-object --stdin; fi
+        }
+        prefix=$(key_part "$prefix")
+        ref=$(key_part "$GITHUB_REF")
+        base=$(key_part "refs/heads/$BRANCH")
         {
           echo "since=$SINCE"
           echo "command=$COMMAND"
           echo "path=$DIR/.mutator"
-          echo "key=$prefix-$GITHUB_REF-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT"
-          echo "restore-ref=$prefix-$GITHUB_REF-"
-          echo "restore-base=$prefix-refs/heads/$BRANCH-"
+          echo "key=$prefix-$ref-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          echo "restore-ref=$prefix-$ref-"
+          echo "restore-base=$prefix-$base-"
         } >> "$GITHUB_OUTPUT"
     - name: Restore the snapshot
       if: inputs.cache == 'true'
