@@ -314,7 +314,7 @@ describe('--since runs the diff only', { timeout: 60_000 }, () => {
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
-  test('a detector removed after the upgrade is noticed, although the first run left its mutants pending', async () => {
+  test('a detector removed after the upgrade is noticed across repeated runs that leave its mutants pending', async () => {
     const { root, first } = await setup('since-upgrade-later');
     try {
       const path = join(root, '.mutator/snapshot.json');
@@ -323,6 +323,8 @@ describe('--since runs the diff only', { timeout: 60_000 }, () => {
       const orphaned = first.entries.filter(e => e.status === 'Killed' && e.killedBy.length && e.killedBy.every(t => t === removed));
       expect(orphaned.length).toBeGreaterThan(0);
       const options = { root, concurrency: 1, since: 'HEAD', weakMutation: false, snapshotPath: path };
+      expect((await runMutation(options)).executed).toBe(0);
+      // The next warm run has only pending history to remember the original killers.
       expect((await runMutation(options)).executed).toBe(0);
       edit(root, 'test/a.test.ts', "test('isPositive', () => {\n  expect(isPositive(1)).toBe(true);\n  expect(isPositive(NEGATIVE)).toBe(false);\n});\n", '');
       const report = await runMutation(options);
