@@ -172,16 +172,29 @@ const LOADER_VARIABLES = new Set(['WATCH_REPORT_DEPENDENCIES', 'NODE_V8_COVERAGE
 /**
  * Put a proxy in front of `process.env` that records the names read. Listing the
  * variables (spreading, `Object.keys`, passing them to a child process) records `*`;
- * the lookups of that same listing are not recorded on top: one descriptor and one value per name.
+ * a complete copy of the values is covered by that listing. Object.keys reads
+ * only descriptors, so a subsequent named value read must still count.
  */
 function trackEnvironment(): void {
   const env = process.env as NodeJS.ProcessEnv & { [ENV_PROXY]?: true };
   if (env[ENV_PROXY]) return;
-  /** Names whose lookup still belongs to the listing. */
-  const listed = { descriptor: new Set<string | symbol>(), value: new Set<string | symbol>() };
-  const record = (name: string | symbol, lookup: keyof typeof listed) => {
-    if (listed[lookup].delete(name) || typeof name !== 'string' || LOADER_VARIABLES.has(name)) return;
-    currentState()?.env.add(name);
+  let listing: { state: typeof ns; descriptors: Set<string | symbol>; values: Set<string | symbol>; added: Set<string> } | undefined;
+  const record = (name: string | symbol, lookup: 'descriptor' | 'value' | 'has') => {
+    const state = currentState();
+    if (!state) return;
+    const batch = listing?.state === state ? listing : undefined;
+    if (lookup === 'descriptor' && batch?.descriptors.delete(name)) return;
+    const firstValue = batch && lookup === 'value' && batch.values.delete(name);
+    if (typeof name === 'string' && !LOADER_VARIABLES.has(name)) {
+      // Preserve earlier or repeated named reads even when a full copy follows.
+      if (firstValue && !state.env.has(name)) batch.added.add(name);
+      else batch?.added.delete(name);
+      state.env.add(name);
+    }
+    if (firstValue && batch.values.size === 0) {
+      for (const key of batch.added) state.env.delete(key);
+      listing = undefined;
+    }
   };
   process.env = new Proxy(env, {
     get(target, name) {
@@ -190,7 +203,7 @@ function trackEnvironment(): void {
       return Reflect.get(target, name);
     },
     has(target, name) {
-      record(name, 'value');
+      record(name, 'has');
       return Reflect.has(target, name);
     },
     getOwnPropertyDescriptor(target, name) {
@@ -211,9 +224,10 @@ function trackEnvironment(): void {
       const state = currentState();
       if (state) {
         state.env.add('*');
-        for (const lookup of Object.values(listed)) for (const name of names) lookup.add(name);
+        const batch = { state, descriptors: new Set(names), values: new Set(names), added: new Set<string>() };
+        listing = batch;
         queueMicrotask(() => {
-          for (const lookup of Object.values(listed)) lookup.clear();
+          if (listing === batch) listing = undefined;
         });
       }
       return names;

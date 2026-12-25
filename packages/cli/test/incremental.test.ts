@@ -134,6 +134,32 @@ describe('incremental runs match cold runs', { timeout: 60_000 }, () => {
       }
     });
 
+    test('a named read after Object.keys still invalidates a verdict when the CI revision changes', async () => {
+      const root = project({
+        'src/a.ts': scale,
+        'test/a.test.ts': [
+          "import { expect, test } from 'vitest';",
+          "import { scale } from '../src/a.ts';",
+          "test('scale by revision', () => {",
+          "  const names = Object.keys(process.env);",
+          "  const factor = process.env.GITHUB_SHA === 'two' ? 2 : 1;",
+          "  expect(names).toContain('GITHUB_SHA');",
+          "  expect(scale(4, factor)).toBe(4 * factor);",
+          "});",
+        ].join('\n'),
+      });
+      const previous = process.env.GITHUB_SHA;
+      try {
+        process.env.GITHUB_SHA = 'one';
+        expect(verdict(await runMutation({ root, concurrency: 1 }))?.status).toBe('Survived');
+        process.env.GITHUB_SHA = 'two';
+        expect(verdict(await expectSameAsCold(root))).toMatchObject({ status: 'Killed', source: 'run' });
+      } finally {
+        if (previous === undefined) delete process.env.GITHUB_SHA;
+        else process.env.GITHUB_SHA = previous;
+      }
+    });
+
     test('a fixture written during the run by another test does not enter the key of a test not re-collected', async () => {
       const root = project({ ...files, 'test/b.test.ts': "import { expect, test } from 'vitest';\ntest('other', () => { expect(1).toBe(1); });\n" });
       expect(verdict(await runMutation({ root, concurrency: 1 }))?.status).toBe('Survived');
