@@ -3,7 +3,9 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import { ownsMutant, parseShard } from '../src/ci-shard.ts';
 import { runMutation } from '../src/run.ts';
+import { selectTestsSince } from '../src/select-tests.ts';
 import { snapshotFiles } from '../src/snapshot-store.ts';
+import { fixtureGit } from './fixture-git.ts';
 
 const roots: string[] = [];
 afterEach(() => roots.splice(0).forEach((root) => rmSync(root, { recursive: true, force: true })));
@@ -111,6 +113,9 @@ export function pick(flag: boolean, v: number): number {
   if (flagTest) writeFileSync(join(root, 'test/flag.test.ts'), "import { expect, test } from 'vitest';\nimport { pick } from '../src/a.ts';\ntest('flag', () => { expect(pick(true, 3)).toBe(6); });\n");
   writeFileSync(join(root, 'test/otherwise.test.ts'), "import { expect, test } from 'vitest';\nimport { pass, pick } from '../src/a.ts';\ntest('otherwise', () => { expect([0, 6]).toContain(pick(false, pass(5))); });\n");
   const base = { root, concurrency: 1, typecheck: false, excludedMutators } as const;
+  fixtureGit(root, 'init', '-q');
+  fixtureGit(root, 'add', 'src', 'test', 'vitest.config.ts');
+  fixtureGit(root, 'commit', '--no-gpg-sign', '-qm', 'before');
   const full = await runMutation({ ...base, snapshotPath: join(root, '.mutator/full.json') });
   const key = (original: string, replacement: string) => full.entries.find(({ mutant: m }) => m.original === original && m.replacement === replacement)!.mutant.key;
   const survivor = key('v + 1', 'v - 1');
@@ -123,5 +128,9 @@ export function pick(flag: boolean, v: number): number {
   const entry = async () => (await runMutation({ ...base, shard })).entries.find((e) => e.mutant.key === survivor)!;
   expect(await entry()).toMatchObject({ status: 'Survived', source: 'run' });
   source('v');
+  const selection = await selectTestsSince({ ...base, shard, since: 'HEAD' });
+  expect(selection.basis).toBe('snapshot');
+  expect(selection.files).toContain('test/otherwise.test.ts');
+  if (flagTest) expect(selection.files).toContain('test/flag.test.ts');
   expect(await entry()).toMatchObject({ status: 'Killed', source: 'run', killedBy: ['test/otherwise.test.ts#otherwise'] });
 });
