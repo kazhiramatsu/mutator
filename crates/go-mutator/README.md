@@ -36,14 +36,19 @@ numeric values. Go checks the resulting types during compilation.
   selects changed mutation lines. Deletions also consider adjacent lines.
 - `--diff FILE` reads a unified diff from the invocation directory. Paths must
   be module-relative. New-side lines for Go files and build inputs must match disk.
+  This includes the final newline and the destination of a Git rename. On Unix
+  a Git mode change must match the file's executable bit.
 - Changes to tests, module files, native build inputs, testdata and edits
   outside known mutation scopes select the full inventory. Use `--all` to
   include callers outside the diff or after changes to embedded data or
   other external inputs.
 - `--list` discovers and plans without running the tests. `-j N` sets Go's
   process limit `-p`. `--timeout N` sets the test timeout in seconds per binary
-  and defaults to 30. The built-in runner includes package initialization
-  in this limit for both ordinary and switched tests.
+  and defaults to 30. The built-in runner includes package initialization,
+  any `GOFLAGS=-exec=...` wrapper and output draining in this limit for both
+  ordinary and switched tests. On timeout it stops the test process group
+  (a job on Windows). A process that deliberately detaches from that group
+  can outlive the test but cannot keep the runner waiting for output.
 
 ## Gremlins
 
@@ -103,8 +108,8 @@ subtest can be replayed alone to confirm activation.
 
 An unsupported build, an inconclusive failure or a passing switched run goes
 back to individual overlays. This can cost extra time when many mutants survive.
-Use ordinary execution for tests sensitive to captured output, timing, source
-locations or custom execution wrappers.
+Use ordinary execution for tests sensitive to captured output, timing or source
+locations. Both modes honor a configured `-exec` wrapper and its arguments.
 
 ## Reuse and results
 

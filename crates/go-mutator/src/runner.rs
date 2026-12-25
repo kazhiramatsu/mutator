@@ -1,6 +1,6 @@
 //! Accept only named failures from a passing baseline. A switched pass
 //! always goes through a second, single-edit go test run.
-use crate::{Args, inventory::Inventory, overlay::Overlay};
+use crate::{Args, guard, inventory::Inventory, overlay::Overlay};
 use anyhow::{Context, Result, ensure};
 use mutator_runner::{Candidate, Outcome, SwitchStats, read};
 use serde::Deserialize;
@@ -8,38 +8,9 @@ use std::{
     collections::BTreeSet,
     path::PathBuf,
     process::{Command, Output},
-    time::{Duration, Instant},
 };
 
 type Names = BTreeSet<String>;
-
-pub const GUARD: &str = "--guard-go-test";
-const DEADLINE: &str = "go-mutator: test binary deadline exceeded";
-
-// Both go test -exec and test2json can launch this wrapper. Own the actual
-// test process so a stalled init() cannot outlive a terminated event reader.
-pub fn guard() -> Result<u8> {
-    let mut args = std::env::args_os().skip(2);
-    let seconds = args.next().context("missing deadline")?;
-    let limit = Duration::from_secs(seconds.to_str().context("invalid deadline")?.parse()?);
-    let mut child = Command::new(args.next().context("missing test binary")?)
-        .args(args)
-        .spawn()?;
-    let start = Instant::now();
-    loop {
-        if let Some(status) = child.try_wait()? {
-            return Ok(if status.success() { 0 } else { 1 });
-        }
-        let remaining = limit.saturating_sub(start.elapsed());
-        if remaining.is_zero() {
-            child.kill()?;
-            child.wait()?;
-            eprintln!("\n{DEADLINE}");
-            return Ok(1);
-        }
-        std::thread::sleep(remaining.min(Duration::from_millis(5)));
-    }
-}
 
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
@@ -76,7 +47,7 @@ impl Events {
             events.unviable |= event.action == "build-fail" || !event.failed_build.is_empty();
             if event.action == "output"
                 && (event.output.starts_with("panic: test timed out after ")
-                    || event.output.trim_end() == DEADLINE)
+                    || event.output.trim_end() == guard::DEADLINE)
             {
                 events.timeout = true;
             }
@@ -176,8 +147,10 @@ pub fn test(args: &Args, overlay: Option<&Overlay>) -> Result<Events> {
     );
     let out = cmd
         .arg(format!(
-            "-exec={quote}{path}{quote} {GUARD} {}",
-            args.timeout
+            "-exec={quote}{path}{quote} {} {} {}",
+            guard::FLAG,
+            args.timeout,
+            args.wrapper
         ))
         .args(["-json", "-count=1"])
         .arg(format!("-timeout={}s", args.timeout))
@@ -205,6 +178,7 @@ pub struct Engine {
     binaries: Vec<Binary>,
     ids: Names,
     tool: PathBuf,
+    wrapper: Vec<String>,
     timeout: std::num::NonZeroUsize,
 }
 
@@ -256,6 +230,10 @@ impl Engine {
             binaries,
             ids,
             tool: PathBuf::from(tool.trim()),
+            wrapper: guard::fields(&args.wrapper)?
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
             timeout: args.timeout,
         };
         let mut passed = Names::new();
@@ -281,8 +259,9 @@ impl Engine {
             .arg("-p")
             .arg(&b.package)
             .arg(std::env::current_exe()?)
-            .arg(GUARD)
+            .arg(guard::FLAG)
             .arg(self.timeout.to_string())
+            .args(&self.wrapper)
             .arg(&b.path)
             .arg("-test.v=test2json")
             .arg(format!("-test.timeout={}s", self.timeout))

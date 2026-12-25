@@ -17,7 +17,8 @@ cargo-e2e:
 go-e2e:
     test -z "$(gofmt -l crates/go-mutator/src/inventory.go)"
     go vet crates/go-mutator/src/inventory.go
-    cargo test -p go-mutator --locked --features e2e --test go
+    # Limit concurrent module builds during wall-clock deadline tests.
+    cargo test -p go-mutator --locked --features e2e --test go -- --test-threads=4
 
 # Compare incremental Gremlins execution against its unfiltered mutant runs.
 gremlins-e2e:

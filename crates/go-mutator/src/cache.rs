@@ -65,6 +65,10 @@ fn snapshot(
         }
     }
     let mut global = digest(&("go-v1", key, args.switch, args.timeout.get(), env, extra));
+    if !args.wrapper.is_empty() {
+        // Older entries included GOFLAGS but executed tests without the wrapper.
+        global = digest(&(global, &args.wrapper));
+    }
     if let Some(backend) = backend {
         global = digest(&(global, backend.fingerprint()?, args.test_selection));
     }

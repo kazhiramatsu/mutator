@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 mod cache;
 mod gremlins;
+mod guard;
 mod inventory;
 mod language;
 mod overlay;
@@ -38,6 +39,9 @@ enum Runner {
     about = "Run mutation tests on changed Go functions in one module"
 )]
 struct Args {
+    /// Effective -exec from the module's Go environment.
+    #[arg(skip)]
+    wrapper: String,
     /// Generate and test mutants with the built-in runner or Gremlins.
     #[arg(long, value_enum, default_value = "builtin")]
     runner: Runner,
@@ -82,7 +86,17 @@ fn execute(mut args: Args) -> Result<u8> {
         "--test-selection requires --runner gremlins"
     );
     let patch = args.diff.as_ref().map(fs::read_to_string).transpose()?;
-    let manifest = PathBuf::from(read(Command::new("go").args(["env", "GOMOD"]))?.trim_end());
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "UPPERCASE")]
+    struct GoEnv {
+        gomod: PathBuf,
+        goflags: String,
+    }
+    let env: GoEnv = serde_json::from_str(&read(
+        Command::new("go").args(["env", "-json", "GOMOD", "GOFLAGS"]),
+    )?)?;
+    args.wrapper = guard::wrapper(&env.goflags)?.to_owned();
+    let manifest = env.gomod;
     ensure!(
         manifest.is_file() && manifest.ends_with("go.mod"),
         "run inside a Go module"
@@ -210,11 +224,8 @@ impl Adapter for Go {
 }
 
 fn main() -> ExitCode {
-    if env::args_os()
-        .nth(1)
-        .is_some_and(|arg| arg == runner::GUARD)
-    {
-        return match runner::guard() {
+    if env::args_os().nth(1).is_some_and(|arg| arg == guard::FLAG) {
+        return match guard::run() {
             Ok(code) => ExitCode::from(code),
             Err(e) => {
                 eprintln!("go-mutator: {e:#}");

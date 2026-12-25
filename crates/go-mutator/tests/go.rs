@@ -2,8 +2,15 @@ use serde_json::Value;
 use std::{fs, path::Path, process::Command};
 
 fn run(root: &Path, args: &[&str], expected: i32) -> Value {
+    run_with_flags(root, args, "", expected)
+}
+
+fn run_with_flags(root: &Path, args: &[&str], flags: &str, expected: i32) -> Value {
     let out = Command::new(env!("CARGO_BIN_EXE_go-mutator"))
         .current_dir(root)
+        // Rust runs these modules concurrently. Don't give each compiler the whole host.
+        .env("GOMAXPROCS", "2")
+        .env("GOFLAGS", flags)
         .env("GOWORK", "off")
         .env("GOPROXY", "off")
         .arg("--json")
@@ -11,6 +18,9 @@ fn run(root: &Path, args: &[&str], expected: i32) -> Value {
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(expected), "{args:?} {out:?}");
+    if !out.stderr.is_empty() {
+        eprintln!("{}", String::from_utf8_lossy(&out.stderr));
+    }
     if out.stdout.is_empty() && expected >= 4 {
         return Value::Null;
     }
@@ -344,6 +354,78 @@ fn initialization_counts_towards_each_binary_deadline() {
             assert_eq!(report["switching"]["fallback"], 0);
         }
         assert_eq!(report["mutants"][0]["outcome"], "Timeout");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn deadline_stops_descendants_holding_the_test_output_pipe() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("go.mod"), "module demo.local/slow\n\ngo 1.23\n").unwrap();
+    fs::write(
+        root.join("slow.go"),
+        r#"package slow
+import ("os"; "os/exec"; "time")
+func init() {
+    if 1 != 1 {
+        c := exec.Command("sh", "-c", "echo started > started; sleep 5; echo leaked > leaked")
+        c.Stdout, c.Stderr = os.Stdout, os.Stderr
+        _ = c.Start()
+        time.Sleep(7000000000)
+    }
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("slow_test.go"),
+        "package slow\nimport \"testing\"\nfunc TestOK(t *testing.T){}\n",
+    )
+    .unwrap();
+    for mode in [&["--switch"][..], &[]] {
+        let args = [&["--all", "--timeout", "3"][..], mode].concat();
+        let report = run(root, &args, 3);
+        assert_eq!(report["mutants"][0]["outcome"], "Timeout");
+        assert!(root.join("started").exists());
+        assert!(!root.join("leaked").exists(), "{args:?}");
+        fs::remove_file(root.join("started")).unwrap();
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn guard_keeps_the_go_exec_wrapper_and_its_arguments() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("go.mod"),
+        "module demo.local/wrapped\n\ngo 1.23\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("a.go"),
+        "package a\nfunc Add(x int) int {return x+1}\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("a_test.go"),
+        r#"package a
+import ("os"; "testing")
+func TestAdd(t *testing.T) {
+    if os.Getenv("WRAPPED") != "test setup" { t.Fatal("missing wrapper") }
+    if Add(1) != 2 { t.Fatal("wrong result") }
+}
+"#,
+    )
+    .unwrap();
+    let flags = r#"-count=1 '-exec=env "WRAPPED=test setup"'"#;
+    for args in [&["--all"][..], &["--all", "--switch"]] {
+        let report = run_with_flags(root, args, flags, 0);
+        assert_eq!(report["mutants"][0]["outcome"], "CaughtMutant");
+        if report.get("switching").is_some() {
+            assert_eq!(report["switching"]["confirmed"], 1);
+        }
     }
 }
 
