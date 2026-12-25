@@ -129,6 +129,8 @@ runs:
         while IFS= read -r glob; do
           if [ -n "$glob" ]; then options+=(--exclude "$glob"); fi
         done <<< "$EXCLUDE"
+        # The tests inherit the environment, and the key of one that starts a child process holds all of it.
+        export -n COMMAND SINCE RUNNER INCLUDE EXCLUDE TIME_BUDGET THRESHOLD_BREAK FAIL_ON_SURVIVED ARGS SHARD
         $COMMAND "${options[@]}" $ARGS
     # Saved even when the run fails the gate: the verdicts are still valid for the next run.
     - name: Save the snapshot
