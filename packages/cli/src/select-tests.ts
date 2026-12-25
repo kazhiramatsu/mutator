@@ -3,6 +3,7 @@ import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { type MutantResult, killingTests, testFileOf, relativePath as relative } from '@mizchi/mutator-core';
 import { extractScopes, selectAffectedTests } from '@mizchi/test-impact';
+import { type Shard, ownsMutant } from './ci-shard.ts';
 import { loadersOf } from './consumers.ts';
 import { hasFullMatrix } from './kill-matrix.ts';
 import { loadWarmSnapshot } from './reuse.ts';
@@ -11,6 +12,8 @@ import { TEST_FILE, changesSince } from './since.ts';
 
 export interface SelectionInput {
   root: string;
+  /** Other shards supply coverage, but cannot rule out additional importers. */
+  shard?: Shard;
   /** The snapshot's results (absolute files). */
   results: readonly MutantResult[];
   /** Tests collected by the run that wrote the snapshot. */
@@ -92,7 +95,7 @@ export function selectTests(input: SelectionInput): Selection {
     if (!scopes.get(r.file)?.has(r.scopeId)) continue;
     const source = relative(root, r.file);
     const at = `${source}#${r.scopeId}`;
-    seen.add(`${r.file}#${r.scopeId}`);
+    if (!input.shard || ownsMutant(r.key, input.shard)) seen.add(`${r.file}#${r.scopeId}`);
     if (r.status === 'Killed') {
       const files = new Set(r.attribution?.files.filter(file => Object.hasOwn(input.testFiles, file)));
       for (const test of new Set(killingTests(r))) {
@@ -223,6 +226,7 @@ export async function selectTestsSince(options: RunOptions & { since: string }):
   }
   const selection = selectTests({
     root,
+    ...(options.shard && { shard: options.shard }),
     results: snapshot.results,
     tests: snapshot.tests,
     index: snapshot.index,

@@ -125,7 +125,7 @@ Polyproctor reads the detecting files from `detections` and accepts `killers` fr
 
 If one test fails and another module fails to load, only the test contributes a detection. Both load errors and whole-file failures make the matrix incomplete. In the Node run report, `killedBy` retains the combined list. A `Killed` entry with file-level observations has an extra `attribution` object separating named test IDs (`tests`), whole-file detections (`files`) and module load errors (`loadErrors`). These lists can contain the same string.
 
-Snapshot version `0.0.20` preserves the distinction. Run `mutator` once to refresh older snapshots before using `select-tests`. The selection JSON stays at schema version 1. During a refresh, an otherwise compatible `0.0.19` snapshot supplies prior detections for comparison only. The run measures coverage and verdicts again. If the environment changes, including the lockfile, establish a new baseline before editing tests.
+Snapshots preserve the distinction since version `0.0.20`. Run `mutator` once to refresh older snapshots before using `select-tests`. The selection JSON stays at schema version 1. During a refresh, an otherwise compatible `0.0.19` or `0.0.20` snapshot supplies prior detections for comparison only. The run measures coverage and verdicts again. If the environment changes, including the lockfile, establish a new baseline before editing tests.
 
 When an old kill has no unambiguous test ID left, `--since` rechecks it and leaves the detector unnamed. If the time budget expires before the recheck finishes, the next run can still compare the result with the original detection. Pending work by itself establishes no regression.
 

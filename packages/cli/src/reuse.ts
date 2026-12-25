@@ -21,14 +21,18 @@ import { namedTsconfig } from './typecheck.ts';
 // 0.0.17: Vitest could attribute errors from a previous run; 0.0.18: a type check
 // could include another file's mutant; 0.0.19: Vitest snapshots could omit root,
 // imported and Wrangler configuration; 0.0.20: load errors and whole-file failures
-// could masquerade as killing tests), so old snapshots are not reused.
-export const SNAPSHOT_VERSION = '0.0.20';
+// could masquerade as killing tests; 0.0.21: a shard's snapshot lacked
+// the tests of the other shards' mutants), so old snapshots are not reused.
+export const SNAPSHOT_VERSION = '0.0.21';
 
 /** The old snapshot can identify removed detectors even though its verdicts must be measured again.
  * Keep only unambiguous test IDs. A path among the old failures may just be a module load error. */
 export function legacyComparison(previous: CliSnapshot | undefined, envHash: string): Pick<CliSnapshot, 'tests' | 'results' | 'testReview'> | undefined {
-  if (previous?.toolVersion !== '0.0.19' || previous.envHash !== envHash || !previous.index || !previous.testFiles) return undefined;
+  if (!previous || previous.envHash !== envHash || !previous.index || !previous.testFiles) return undefined;
   const review = previous.testReview;
+  // 0.0.20 already tells failed tests from load errors and whole files.
+  if (previous.toolVersion === '0.0.20') return { tests: previous.tests, results: previous.results, ...(review ? { testReview: review } : {}) };
+  if (previous.toolVersion !== '0.0.19') return undefined;
   const recorded = new Set([...previous.tests.map(t => t.id), ...(review?.tests.removed ?? [])]);
   const named = (id: string) => recorded.has(id) && !Object.hasOwn(previous.testFiles, id);
   // Even if the old record cannot name a detector, the kill still merits a recheck.
