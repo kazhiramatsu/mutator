@@ -33,7 +33,21 @@ Sources: `docs/research/` (stryker-js f2a49ff / cargo-mutants 9b09f6c / pitest 1
 mutator (cli)      git invocation, fs, report output
 ```
 
-Because instrument is a pure function, it can later be swapped for a Rust napi implementation (e.g. when oxc_semantic becomes necessary).
+The [experimental Rust core](../crates/mutator-core/README.md) implements planning, coverage merging and unified diff selection. The npm CLI still uses TypeScript. The same fixtures exercise both implementations in CI.
+
+The [mutation adapter driver](../crates/mutator-adapter/README.md) runs discovery, Git selection, fingerprint-based planning, baseline checks and execution. It verifies the exact set of pending IDs before saving results and computing the exit status. Each adapter supplies its file policy and cache granularity. External commands use a versioned JSON protocol over stdin and stdout. The [Java example](../adapters/pitest.py) maps PIT bytecode IDs and XML reports onto this protocol.
+
+[cargo mutator](../crates/cargo-mutator/README.md) uses the Rust core to select changed functions or individual spans from the cargo-mutants inventory. Mutation IDs use a function-local occurrence number and survive line moves. Test edits select the full inventory before planning. With an explicit cache key and `--coverage`, the adapter profiles individual libtest cases and fingerprints the tests reaching each function, including the other bodies each case executes. The planner can reuse a workspace verdict when that evidence stays unchanged. The adapter verifies the baseline and exact set of outcomes from cargo-mutants. Per-test coverage cannot attribute a kill to a polyproctor test unit.
+
+With `--nextest`, the runner uses a matching baseline pass and a named test failure to record a killer. A previous killer can prioritize the next run after an edit, but the verdict still needs to be revalidated. Pending mutants without a confirmed kill after filtering run against the ordinary workspace suite, including doctests. A timeout remains inconclusive. No polyproctor history is written by this adapter.
+
+The experimental `--switch` runner compiles eligible Rust variants together in a temporary workspace. Each variant replaces one span in the original function body. Nextest runs the same binaries first without a mutation and then with one active ID per process. A failure must include that ID's activation marker to count as a kill. Unconfirmed and unsupported candidates go back to cargo-mutants. Switched runs keep a separate verdict cache.
+
+The [Go adapter](../crates/go-mutator/README.md) shares Git diff validation, source ranges, mutation IDs, cached verdict planning and JSON reports with cargo mutator through `mutator-runner`. Go supplies the active source files, syntax tree and import graph. Each test package contributes to the fingerprint of every module package it can reach through ordinary or test imports. This is a conservative estimate of dependency, separate from the named failures observed in Go test events.
+
+With `--runner gremlins`, the Go adapter uses Gremlins' IDs and execution engine. It maps the active sites to Go functions, checks the original suite once and batches only pending IDs. `--switch` enables Gremlins schemata. With `--test-selection`, survivors and uncovered sites run again with the complete dependent package suites. The adapter matches named failures against the passing baseline and validates every requested ID before caching verdicts separately from the built-in runner.
+
+The [Python and PHP adapters](../crates/script-mutator/README.md) share a driver for native IDs, source ranges, baseline checks and exact workspace reuse. Python generates mutations in an isolated directory with mutmut. PHP uses a single PHPUnit coverage report for both Infection discovery and execution. The driver accepts a batch only when every ID and source location matches the plan. The verdicts describe the suite as a whole and carry no test-level attribution.
 
 ## instrument (inherited from stryker + improvements)
 

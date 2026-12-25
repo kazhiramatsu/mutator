@@ -8,3 +8,84 @@ on:
 jobs:
   test:
     uses: ./.github/workflows/verify.yml
+
+  script-mutators:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python3 -m pip install mutmut==3.10.0 pytest==9.2.0
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          tools: composer:v2
+          coverage: xdebug
+      - name: Compare incremental verdicts with mutmut and Infection
+        run: |
+          php -l crates/script-mutator/src/infection_bridge.php
+          cargo test --locked -p script-mutator --all-features --test adapters
+
+      - uses: actions/setup-java@v6
+        with:
+          java-version: '21'
+          distribution: temurin
+      - name: Compare external adapter verdicts with PIT
+        run: python3 -B adapters/test_pitest.py
+
+  rust-planner:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - run: cargo test --workspace --locked
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - name: Compare individual and switched Go mutants in temporary modules
+        run: |
+          test -z "$(gofmt -l crates/go-mutator/src/inventory.go)"
+          go vet crates/go-mutator/src/inventory.go
+          cargo test -p go-mutator --locked --features e2e --test go -- --test-threads=4
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.x'
+          cache: false
+      - name: Compare incremental Go verdicts with Gremlins
+        run: |
+          go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.10.1
+          cargo test -p go-mutator --locked --features gremlins-e2e --test gremlins
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Compare Rust decisions with the TypeScript planner
+        run: pnpm exec vitest run packages/core/test/plan.test.ts packages/core/test/diff.test.ts
+        env:
+          MUTATOR_RUST_CHECK: '1'
+      - uses: actions/cache@v4
+        id: cargo-mutants
+        with:
+          path: ~/.cargo/bin/cargo-mutants
+          key: cargo-mutants-27.1.0-${{ runner.os }}-${{ runner.arch }}
+      - if: steps.cargo-mutants.outputs.cache-hit != 'true'
+        run: cargo install cargo-mutants --locked --debug --version 27.1.0
+      - uses: actions/cache@v4
+        id: cargo-nextest
+        with:
+          path: ~/.cargo/bin/cargo-nextest
+          key: cargo-nextest-0.9.138-${{ runner.os }}-${{ runner.arch }}
+      - if: steps.cargo-nextest.outputs.cache-hit != 'true'
+        run: cargo install cargo-nextest --locked --debug --version 0.9.138
+      - run: rustup component add llvm-tools-preview
+      - name: Compare and run Rust mutants in a temporary workspace
+        run: cargo test -p cargo-mutator --locked --features e2e --test cargo

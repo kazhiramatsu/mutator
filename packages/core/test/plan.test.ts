@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { mergeCoverage, plan, toResult } from '../src/plan.ts';
+import { toResult } from '../src/plan.ts';
+import { mergeCoverage, plan } from './rust-parity.ts';
 import type {
   Mutant,
   MutantResult,
@@ -183,6 +184,13 @@ describe('plan timeout', () => {
 // ---- plan: ordering ---------------------------------------------------------
 
 describe('plan ordering', () => {
+  it('breaks duration ties by UTF-16 code unit, including non-BMP test IDs', () => {
+    const tests = [test('\uE000', 0.5), test('😀', 0.5)];
+    const e = only(plan(input({ mutants: [mutant('a')], tests })));
+    expect(runTests(e)).toEqual(['😀', '\uE000']);
+    expect(e).toMatchObject({ timeoutMs: 5002 });
+  });
+
   it('sorts by duration ascending, ties by id', () => {
     const e = only(
       plan(input({ mutants: [mutant('a')], tests: [test('c', 5), test('b', 5), test('a', 1), test('z', 50)] })),
@@ -195,6 +203,22 @@ describe('plan ordering', () => {
       plan(input({ mutants: [mutant('a')], tests: [test('t1', 50)], coverage: cov({ a: ['ghost', 't1'] }) })),
     );
     expect(runTests(e)).toEqual(['t1', 'ghost']);
+  });
+
+  it('keeps prior killers in recorded order even when a faster one also killed a sibling', () => {
+    const a = mutant('a');
+    const b = mutant('b');
+    const tests = [test('fast', 1), test('slow', 50), test('other', 2)];
+    const previous = snapshot([
+      result(a, 'Killed', ['fast', 'slow'], ['slow', 'fast']),
+      result(b, 'Killed', ['fast', 'other'], ['fast', 'other']),
+    ], tests);
+    const coverage = cov({ a: ['other', 'fast', 'slow', 'fast'] });
+    const changed = mutant('a', { hash: 'h2' });
+    const e = plan(input({ mutants: [changed, b], tests, previous, coverage }))[0]!;
+    expect(runTests(e)).toEqual(['slow', 'fast', 'other']);
+    expect(e).toMatchObject({ timeoutMs: 5080 });
+    expect(coverage.get('a')).toEqual(['other', 'fast', 'slow', 'fast']);
   });
 
   it('previous killers first, then sibling killers by count, then the rest', () => {

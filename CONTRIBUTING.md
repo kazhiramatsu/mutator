@@ -12,6 +12,18 @@ Run `pnpm run pack-smoke --install-browser` for changes to a runner or the publi
 
 In a pull request, describe the failing behavior and how you verified the fix. Use a Conventional Commit subject so the change appears in the release changelog.
 
+## Rust planner
+
+Work on the [experimental Rust core](crates/mutator-core/README.md) with the pinned Rust toolchain and Node.js 24+. Run `just rust-check` to check formatting, run Clippy and Rust tests, then compare planning and diff selection with TypeScript. Run `just rust-parity` for the comparison alone. The standard pnpm tasks still work without Rust.
+
+For [cargo mutator](crates/cargo-mutator/README.md), install cargo-mutants 27.1.0, cargo-nextest 0.9.138 and matching LLVM tools (`rustup component add llvm-tools-preview`), then run `just cargo-e2e`. It compares selection with `cargo mutants --in-diff` and checks reuse, detection by individual tests, switched versus ordinary verdicts and fallback to doctests in temporary Git workspaces.
+
+For [go-mutator](crates/go-mutator/README.md), install Go and run `just go-e2e`. This checks the embedded Go inventory helper and compares isolated and switched mutations in temporary modules. With Go 1.27 and Gremlins v0.10.1 on PATH, run `just gremlins-e2e` to compare incremental execution with Gremlins' full package suites. Run all adapter suites after changes to the shared runner or adapter driver.
+
+For the [Python and PHP adapters](crates/script-mutator/README.md), run `just python-e2e` with mutmut 3.10.0 and pytest on Python 3.13. Run `just php-e2e` with PHP 8.4, Xdebug or PCOV and Composer. The latter installs Infection and PHPUnit in a temporary project. Both tests compare IDs and outcomes with a direct run of the corresponding tool.
+
+The [external adapter tests](crates/script-mutator/tests/external.rs) use Python 3 during `just rust-check`. Run `just pitest-e2e` with Maven, Java 21 and Python 3 to compare the [Java adapter](crates/mutator-adapter/README.md#java-with-pit) with a full PIT run in a temporary Maven project.
+
 ## Publish a patch release
 
 1. Set the same version in all eight `packages/*/package.json` files. Add `.github/releases/v<version>.md` with an upgrade example, cache migration details, and known limitations when relevant.

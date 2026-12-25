@@ -143,24 +143,26 @@ export function plan(input: PlanInput): PlanEntry[] {
   };
 
   const order = (m: Mutant, prev: MutantResult | undefined, selected: string[]): string[] => {
+    if (selected.length < 2) return selected;
+
     const own = prev ? killingTests(prev) : [];
-    const killers = new Map(own.map((t, i) => [t, i]));
-    const siblings = killsByScope.get(scopeKey(m.file, m.scope.id)) ?? new Map<string, number>();
-    // previous killers of this mutant count towards siblings too; subtract them out
-    const siblingKills = (t: string) => (siblings.get(t) ?? 0) - (killers.has(t) ? 1 : 0);
-    const duration = (t: string) => testById.get(t)?.durationMs ?? Infinity;
-    const rank = (t: string): [number, number, number] => {
-      const k = killers.get(t);
-      if (k !== undefined) return [0, k, 0];
-      const s = siblingKills(t);
-      return s > 0 ? [1, -s, duration(t)] : [2, duration(t), 0];
-    };
-    return [...selected].sort((a, b) => {
-      const ra = rank(a);
-      const rb = rank(b);
-      for (let i = 0; i < 3; i++) if (ra[i] !== rb[i]) return ra[i]! < rb[i]! ? -1 : 1;
-      return a < b ? -1 : a > b ? 1 : 0;
+    const killers = own.length ? new Map(own.map((t, i) => [t, i])) : undefined;
+    const siblings = killsByScope.get(scopeKey(m.file, m.scope.id));
+    // Compute each rank once. Only non-killers tie on the last position,
+    // so the sibling count never changes the order of this mutant's killers.
+    const ranked = selected.map((id) => ({
+      id,
+      killerIndex: killers?.get(id) ?? own.length,
+      siblingKills: siblings?.get(id) ?? 0,
+      duration: testById.get(id)?.durationMs ?? Infinity,
+    }));
+    ranked.sort((a, b) => {
+      if (a.killerIndex !== b.killerIndex) return a.killerIndex - b.killerIndex;
+      if (a.siblingKills !== b.siblingKills) return b.siblingKills - a.siblingKills;
+      if (a.duration !== b.duration) return a.duration < b.duration ? -1 : 1;
+      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
     });
+    return ranked.map((t) => t.id);
   };
 
   return mutants.map((m): PlanEntry => {

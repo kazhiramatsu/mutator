@@ -2,6 +2,8 @@
 
 Run mutation tests on changed JavaScript and TypeScript code. Mutator uses per-test coverage and cached verdicts to keep reruns fast. It supports Vitest 4.0.18 through 5.x and Vite+, along with experimental adapters for native ESM Jest 30, Bun 1.4+, and Playwright Test with a Vite dev server.
 
+Experimental command-line adapters for [Go](crates/go-mutator/README.md), [Rust](crates/cargo-mutator/README.md), [Python](crates/script-mutator/README.md#python), [PHP](crates/script-mutator/README.md#php) and [Java with PIT](crates/mutator-adapter/README.md#java-with-pit) share the incremental planner. Build these tools from source with Cargo. Add another runner through the [JSON adapter protocol](crates/mutator-adapter/README.md#add-an-external-runner).
+
 ## Installation
 
 Mutator requires Node.js 24 or later. Add it as a development dependency in a project with a [supported test runner](docs/runners.md).

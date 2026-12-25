@@ -1,0 +1,3 @@
+[workspace]
+members = ["crates/mutator-core", "crates/cargo-mutator", "crates/mutator-runner", "crates/mutator-adapter", "crates/go-mutator", "crates/script-mutator"]
+resolver = "3"
