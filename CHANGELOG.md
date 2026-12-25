@@ -1,6 +1,44 @@
 # Changelog
 
 
+## 0.5.15 - 2026-12-25
+
+### Added
+
+- **core:** Implement incremental mutation planning and coverage merging in Rust
+- **rust:** Select cargo-mutants from Git diffs and reuse verified workspace verdicts
+- **rust:** Reuse stable mutant IDs with per-test LLVM coverage
+- **cargo-mutator:** Prioritize verified nextest killers and confirm survivors with cargo test
+- **cargo-mutator:** Switch Rust mutants in prebuilt nextest binaries with native fallback
+- **go-mutator:** Share incremental planning and run Go mutations with test overlays
+- **go-mutator:** Batch selected Gremlins mutations and reuse verified verdicts
+- **mutator:** Plan and reuse native mutmut and Infection batches
+- **adapters:** Share the mutation lifecycle and support external JSON runners
+- **adapters:** Run incremental Java mutations with an external PIT adapter
+
+### Fixed
+
+- **runner:** Validate build input patches, track executable bits and reject ambiguous nextest failures
+- **go:** Include transitive test and build inputs and bound test initialization
+- **infection:** Select full closure and arrow function scopes
+- **pitest:** Isolate Maven report settings and score thresholds for selected batches
+- **go:** Honor execution wrappers and bound test process groups and output
+- **runner:** Verify patch metadata and reject stale inputs before discovery
+- **cli:** Do not reuse stale Survived verdicts after edits with --shard by @kazhiramatsu
+- **cli:** Retain importer selection for coverage from other shards
+- **action:** Avoid cache key collisions across workflow runs on the same commit by @kazhiramatsu
+- **action:** Bound cache keys while keeping restore prefixes aligned
+- **cache:** Do not invalidate Vitest coverage on volatile GitHub Actions env vars by @kazhiramatsu
+- **vitest:** Retain named environment reads after listing keys
+- **vitest:** Preserve partial descriptor reads after Reflect.ownKeys
+
+### Changed
+
+- **runner:** Buffer cache writes and plan aggregate verdicts without synthetic test graphs
+- **pitest:** Share the Maven baseline with discovery and avoid JVM startup on cache hits
+- **core:** Rank tests once per mutant in TypeScript and Rust
+
+
 ## 0.5.14 - 2026-12-23
 
 ### Fixed

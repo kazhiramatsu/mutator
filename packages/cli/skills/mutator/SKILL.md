@@ -65,9 +65,9 @@ Put lasting options in `mutator.config.json` (or `.ts` / `.mjs` with `defineConf
 On pull requests, run on the diff with the cache kept between runs. The repository ships a GitHub Action:
 
 ```yaml
-- uses: mizchi/mutator@v0.5.6
+- uses: mizchi/mutator@v0.5.15
   with:
-    version: '0.5.6'
+    version: '0.5.15'
     args: --time-budget 600
 ```
 

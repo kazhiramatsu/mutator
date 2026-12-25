@@ -26,7 +26,7 @@ jobs:
         with:
           node-version: 24
       - run: npm ci
-      - uses: mizchi/mutator@v0.5.7
+      - uses: mizchi/mutator@v0.5.15
 ```
 
 On pull requests, Mutator fetches the base commit if needed and tests the diff. Pushes to `main` default to a full run that warms the cache. The workflow log prints the mutation score. Undetected mutants appear as annotations.
@@ -36,7 +36,7 @@ On pull requests, Mutator fetches the base commit if needed and tests the diff. 
 Use `with:` to set the source paths, time budget, and score gate in the workflow.
 
 ```yaml
-- uses: mizchi/mutator@v0.5.7
+- uses: mizchi/mutator@v0.5.15
   with:
     include: |
       lib/**/*.ts
@@ -109,7 +109,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - uses: mizchi/mutator@v0.5.7
+      - uses: mizchi/mutator@v0.5.15
         with:
           shard: ${{ matrix.shard }}/4
           fail-on-survived: 'true'

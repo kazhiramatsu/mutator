@@ -33,7 +33,7 @@ Pass `--include 'lib/**/*.ts'` if your sources live outside `src/`. Put recurrin
 Add this step to a pull-request workflow after checking out the repo, setting up Node.js, and installing the project's test dependencies.
 
 ```yaml
-- uses: mizchi/mutator@v0.5.7
+- uses: mizchi/mutator@v0.5.15
 ```
 
 The Action tests the diff against the PR base commit and caches `.mutator/`. With sources under `src/` and an auto-detected runner, it works without Action inputs or a Mutator config file. See the [GitHub Actions guide](docs/github-action.md) for a complete workflow, input examples, and a sharded setup.
