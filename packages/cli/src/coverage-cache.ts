@@ -126,7 +126,7 @@ export function testFileHashes(
     const reads = inputs.reads?.[rel] ?? [];
     if (reads.length) parts.push('\0reads', ...reads.flatMap((file) => [file, inputContent(root, file)]));
     const names = inputs.env?.[rel] ?? [];
-    if (names.length) parts.push('\0env', ...names.flatMap((name) => [name, name === '*' ? wholeEnvironment(environment) : envValue(environment[name])]));
+    if (names.length) parts.push('\0env', ...names.flatMap((name) => [name, name === '*' ? wholeEnvironment(environment) : envValue(COMMAND_FILES.has(name) && environment[name] !== undefined ? '' : environment[name])]));
     return [rel, hash(parts.join('\0'))];
   }));
 }
@@ -221,6 +221,26 @@ const VOLATILE_ENV = new Set([
   'npm_command', 'npm_lifecycle_event', 'npm_lifecycle_script', 'npm_execpath', 'npm_node_execpath', 'npm_config_user_agent', 'PNPM_SCRIPT_SRC_DIR',
   // Set by Vitest per worker (when mutator itself runs inside Vitest).
   'VITEST_POOL_ID', 'VITEST_WORKER_ID', 'VITEST_VM_POOL',
+  // Set by systemd each time it starts a service, as which a CI runner may run.
+  'INVOCATION_ID', 'JOURNAL_STREAM', 'SYSTEMD_EXEC_PID',
+  // Set by the CI runner host VM (GitHub's Hosted Compute Agent schedules jobs across Azure and AWS;
+  // Azure VMs also set SGX_AESM_ADDR while AWS VMs leave it unset).
+  'HCA_CLOUD_PROVIDER', 'SGX_AESM_ADDR',
+]);
+/**
+ * GitHub Actions: files that a step writes to, at another path in each step. The path tells a test nothing,
+ * so only whether it is set counts, also where the test reads it by name (Vitest's reporter does).
+ */
+const COMMAND_FILES = new Set(['GITHUB_ARTIFACTS', 'GITHUB_ENV', 'GITHUB_OUTPUT', 'GITHUB_PATH', 'GITHUB_STATE', 'GITHUB_STEP_SUMMARY']);
+/**
+ * GitHub Actions: what names the run, job, step or runner, and per-job files, tokens and URLs. Only
+ * whether they are set counts. What tests may branch on (GITHUB_REF, GITHUB_EVENT_NAME, RUNNER_OS, ...)
+ * keeps its value.
+ */
+const JOB_ENV = new Set([
+  'GITHUB_RUN_ID', 'GITHUB_RUN_NUMBER', 'GITHUB_RUN_ATTEMPT', 'GITHUB_JOB', 'GITHUB_ACTION', 'GITHUB_SHA', 'GITHUB_WORKFLOW_SHA', 'GITHUB_TOKEN',
+  ...COMMAND_FILES, 'GITHUB_ARTIFACTS_LIST', 'RUNNER_NAME', 'RUNNER_TRACKING_ID',
+  'ACTIONS_RUNTIME_TOKEN', 'ACTIONS_RUNTIME_URL', 'ACTIONS_RESULTS_URL', 'ACTIONS_CACHE_URL', 'ACTIONS_ID_TOKEN_REQUEST_TOKEN', 'ACTIONS_ID_TOKEN_REQUEST_URL', 'ACTIONS_ORCHESTRATION_ID',
 ]);
 /**
  * Whole namespaces: a terminal emulator owns its prefix and sets per-window or per-pane names
@@ -232,7 +252,7 @@ function wholeEnvironment(environment: NodeJS.ProcessEnv): string {
   return Object.keys(environment)
     .filter((name) => !VOLATILE_ENV.has(name) && !VOLATILE_ENV_PREFIX.test(name))
     .sort()
-    .map((name) => `${name}=${environment[name]}`)
+    .map((name) => (JOB_ENV.has(name) ? name : `${name}=${environment[name]}`))
     .join('\0');
 }
 

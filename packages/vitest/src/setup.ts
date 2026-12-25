@@ -172,28 +172,47 @@ const LOADER_VARIABLES = new Set(['WATCH_REPORT_DEPENDENCIES', 'NODE_V8_COVERAGE
 /**
  * Put a proxy in front of `process.env` that records the names read. Listing the
  * variables (spreading, `Object.keys`, passing them to a child process) records `*`;
- * the per-name lookups of that same listing are not recorded on top.
+ * only complete passes over descriptors or values are covered by that listing.
+ * Object.keys reads just the descriptors, and Reflect.ownKeys reads neither.
  */
 function trackEnvironment(): void {
   const env = process.env as NodeJS.ProcessEnv & { [ENV_PROXY]?: true };
   if (env[ENV_PROXY]) return;
-  let listing = false;
-  const record = (name: string | symbol) => {
-    if (typeof name !== 'string' || listing || LOADER_VARIABLES.has(name)) return;
-    currentState()?.env.add(name);
+  type Keys = Set<string | symbol>;
+  let listing: { state: typeof ns; names: Keys; descriptor: Keys; value: Keys } | undefined;
+  const add = (state: typeof ns, name: string | symbol) => {
+    if (typeof name === 'string' && !LOADER_VARIABLES.has(name)) state.env.add(name);
+  };
+  const finish = (batch: typeof listing) => {
+    if (!batch || batch !== listing) return;
+    listing = undefined;
+    for (const reads of [batch.descriptor, batch.value]) {
+      if (reads.size === batch.names.size) continue;
+      for (const name of reads) add(batch.state, name);
+    }
+  };
+  const record = (name: string | symbol, lookup: 'descriptor' | 'value' | 'has') => {
+    const state = currentState();
+    if (!state) return;
+    // A listing can account for at most one read of each kind per name.
+    if (lookup !== 'has' && listing?.state === state && listing.names.has(name) && !listing[lookup].has(name)) {
+      listing[lookup].add(name);
+      return;
+    }
+    add(state, name);
   };
   process.env = new Proxy(env, {
     get(target, name) {
       if (name === ENV_PROXY) return true;
-      record(name);
+      record(name, 'value');
       return Reflect.get(target, name);
     },
     has(target, name) {
-      record(name);
+      record(name, 'has');
       return Reflect.has(target, name);
     },
     getOwnPropertyDescriptor(target, name) {
-      record(name);
+      record(name, 'descriptor');
       return Reflect.getOwnPropertyDescriptor(target, name);
     },
     // Writes go to the real object with itself as the receiver. The default [[Set]] would
@@ -206,15 +225,17 @@ function trackEnvironment(): void {
       return Reflect.defineProperty(target, name, descriptor);
     },
     ownKeys(target) {
+      finish(listing);
+      const names = Reflect.ownKeys(target);
       const state = currentState();
       if (state) {
         state.env.add('*');
-        listing = true;
-        queueMicrotask(() => {
-          listing = false;
-        });
+        const batch = { state, names: new Set(names), descriptor: new Set<string | symbol>(), value: new Set<string | symbol>() };
+        listing = batch;
+        // Enumeration is synchronous. Use a promise even if the test fakes queueMicrotask.
+        void Promise.resolve().then(() => finish(batch));
       }
-      return Reflect.ownKeys(target);
+      return names;
     },
   });
 }
