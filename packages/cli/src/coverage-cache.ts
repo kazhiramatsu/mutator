@@ -270,8 +270,10 @@ export function planDryRun(input: {
   sources: ReadonlyMap<string, SourceInfo>;
   /** Relative import specifier -> one of the mutated files (absolute). */
   resolve: (from: string, specifier: string) => string | undefined;
+  /** Is it one of the mutants this run decides? By default all are. */
+  owns?: (key: string) => boolean;
 }): DryRunPlan {
-  const { root, previous, testFiles, sources, resolve } = input;
+  const { root, previous, testFiles, sources, resolve, owns = () => true } = input;
   if (!previous || !input.valid || !previous.scopes) return { all: true };
   const rel = (file: string) => relative(root, file);
 
@@ -293,7 +295,8 @@ export function planDryRun(input: {
   const recollect = (file: string, scopeId: string): boolean => {
     const results = resultsByScope.get(`${file}#${scopeId}`);
     const observed = previous.sourceCoverage?.[`${file}#${scopeId}`];
-    if (!results && !observed?.length) return false;
+    // Other shards' mutants only add tests: a test can run the scope without reaching any of them.
+    if (!results?.some((r) => owns(r.key)) && !observed?.length) return false;
     for (const id of observed ?? []) {
       const module = previous.index[id]?.module;
       if (module) { files.add(module); affectedTests.add(id); }
