@@ -134,15 +134,18 @@ describe('incremental runs match cold runs', { timeout: 60_000 }, () => {
       }
     });
 
-    test('a named read after Object.keys still invalidates a verdict when the CI revision changes', async () => {
+    test.each([
+      ['Object.keys', 'process.env.GITHUB_SHA'],
+      ['Reflect.ownKeys', "Object.getOwnPropertyDescriptor(process.env, 'GITHUB_SHA')?.value"],
+    ])('a named read after %s still invalidates a verdict when the CI revision changes', async (list, read) => {
       const root = project({
         'src/a.ts': scale,
         'test/a.test.ts': [
           "import { expect, test } from 'vitest';",
           "import { scale } from '../src/a.ts';",
           "test('scale by revision', () => {",
-          "  const names = Object.keys(process.env);",
-          "  const factor = process.env.GITHUB_SHA === 'two' ? 2 : 1;",
+          `  const names = ${list}(process.env);`,
+          `  const factor = ${read} === 'two' ? 2 : 1;`,
           "  expect(names).toContain('GITHUB_SHA');",
           "  expect(scale(4, factor)).toBe(4 * factor);",
           "});",
