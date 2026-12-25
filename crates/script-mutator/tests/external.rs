@@ -19,6 +19,7 @@ elif op == 'fingerprint':
 elif op == 'baseline':
     out.update(passed=mode != 'broken')
 elif op == 'discover':
+    if mode == 'edit-during-discovery': open('main.toy', 'w').write('changed again\n\nb\n')
     out['records'] = [dict(id=str(i),file='main.toy',line=i,end=i,scope=[i,i],operator='replace') for i in (1,3)]
     out['records'][0]['coveredBy'] = ['test_a']
     if mode == 'duplicate-site': out['records'] *= 2
@@ -93,6 +94,97 @@ fn run(root: &Path, flags: &[&str], mode: &str, code: i32) -> Value {
         assert!(out.stdout.is_empty());
         Value::Null
     }
+}
+
+#[test]
+fn stale_patch_is_refused_before_baseline_or_discovery() {
+    let temp = fixture();
+    let root = temp.path();
+    fs::write(
+        root.join(".mutator/stale"),
+        "--- a/main.toy\n+++ b/main.toy\n@@ -1 +1 @@\n-a\n+stale\n",
+    )
+    .unwrap();
+    run(root, &["--diff", ".mutator/stale", "--list"], "prefetch", 5);
+    let log = fs::read_to_string(root.join(".mutator/log")).unwrap();
+    assert_eq!(log, "describe\n");
+}
+
+#[test]
+fn discovery_cannot_make_a_valid_patch_stale_silently() {
+    let temp = fixture();
+    let root = temp.path();
+    fs::write(
+        root.join(".mutator/patch"),
+        "--- a/main.toy\n+++ b/main.toy\n@@ -1 +1 @@\n-a\n+changed\n",
+    )
+    .unwrap();
+    run(
+        root,
+        &["--diff", ".mutator/patch", "--list"],
+        "edit-during-discovery",
+        5,
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("main.toy")).unwrap(),
+        "changed again\n\nb\n"
+    );
+}
+
+#[test]
+fn external_diff_checks_final_newline_in_both_directions() {
+    let temp = fixture();
+    let root = temp.path();
+    let args = &["--list", "--diff", ".mutator/patch"];
+    let header = "--- a/tests/input\n+++ b/tests/input\n@@ -1 +1 @@\n";
+    for (body, applied, stale) in [
+        (
+            "-original\n+original\n\\ No newline at end of file\n",
+            "original",
+            "original\n",
+        ),
+        (
+            "-original\n\\ No newline at end of file\n+original\n",
+            "original\n",
+            "original",
+        ),
+    ] {
+        fs::write(root.join(".mutator/patch"), format!("{header}{body}")).unwrap();
+        fs::write(root.join("tests/input"), applied).unwrap();
+        assert_eq!(run(root, args, "", 0)["selected"], 2);
+        fs::write(root.join("tests/input"), stale).unwrap();
+        run(root, args, "", 5);
+    }
+}
+
+#[test]
+fn rename_requires_the_old_input_to_be_gone() {
+    let temp = fixture();
+    let root = temp.path();
+    let args = &["--list", "--diff", ".mutator/patch"];
+    fs::write(root.join(".mutator/patch"), "diff --git a/tests/old b/tests/input\nsimilarity index 100%\nrename from tests/old\nrename to tests/input\n").unwrap();
+    assert_eq!(run(root, args, "", 0)["selected"], 2);
+    fs::copy(root.join("tests/input"), root.join("tests/old")).unwrap();
+    run(root, args, "", 5);
+}
+
+#[cfg(unix)]
+#[test]
+fn mode_only_patch_checks_the_applied_executable_bit() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = fixture();
+    let root = temp.path();
+    let args = &["--list", "--diff", ".mutator/patch"];
+    fs::write(
+        root.join(".mutator/patch"),
+        "diff --git a/tests/input b/tests/input\nold mode 100644\nnew mode 100755\n",
+    )
+    .unwrap();
+    let path = root.join("tests/input");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(run(root, args, "", 0)["selected"], 2);
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+    run(root, args, "", 5);
 }
 
 #[test]

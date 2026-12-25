@@ -10,6 +10,13 @@ pub struct FileDiff {
     pub new_path: Option<String>,
     pub hunks: Vec<DiffHunk>,
     pub binary: bool,
+    // Checkout verification metadata stays out of the TS planner wire format.
+    #[serde(skip)]
+    pub renamed: bool,
+    #[serde(skip)]
+    pub old_mode: Option<String>,
+    #[serde(skip)]
+    pub new_mode: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -20,6 +27,9 @@ pub struct DiffHunk {
     pub new_start: usize,
     pub new_lines: usize,
     pub lines: Vec<String>,
+    /// Index in lines of a new-side line followed by Git's no-newline marker.
+    #[serde(skip)]
+    pub unterminated: Option<usize>,
 }
 
 impl DiffHunk {
@@ -42,6 +52,7 @@ impl DiffHunk {
             new_start,
             new_lines,
             lines: Vec::new(),
+            unterminated: None,
         };
         let (mut before, mut after) = (old_lines, new_lines);
         while before != 0 || after != 0 {
@@ -64,6 +75,10 @@ impl DiffHunk {
             }
             hunk.lines.push(line.to_owned());
             lines.next();
+            // The marker is outside the counts, even after the last line.
+            if lines.next_if(|s| s.starts_with("\\ ")).is_some() && !line.starts_with('-') {
+                hunk.unterminated = Some(hunk.lines.len() - 1);
+            }
         }
         Some(hunk)
     }
@@ -154,6 +169,7 @@ struct Header {
 impl Header {
     fn finish(mut self) -> FileDiff {
         if let (Some(old), Some(new)) = (self.rename_from, self.rename_to) {
+            self.file.renamed = true;
             self.file.old_path = Some(old);
             self.file.new_path = Some(new);
         } else if let Some((a, b)) = self.git.as_ref().or(self.names.as_ref()) {
@@ -216,6 +232,10 @@ pub fn parse_unified_diff(text: &str) -> Vec<FileDiff> {
                 h.rename_from = Some(path(s));
             } else if let Some(s) = line.strip_prefix("rename to ") {
                 h.rename_to = Some(path(s));
+            } else if let Some(mode) = line.strip_prefix("old mode ") {
+                h.file.old_mode = Some(mode.into());
+            } else if let Some(mode) = line.strip_prefix("new mode ") {
+                h.file.new_mode = Some(mode.into());
             } else if line.starts_with("new file mode ") {
                 h.created = true;
             } else if line.starts_with("deleted file mode ") {

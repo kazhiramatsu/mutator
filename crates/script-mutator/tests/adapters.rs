@@ -82,6 +82,9 @@ fn check(
     run(&["--diff", ".mutator/stale.patch"], 5);
     let passing = fs::read(root.join(test)).unwrap();
     fs::write(root.join(test), broken).unwrap();
+    // The changed suite invalidates the cached inventory. Even a failing
+    // PHPUnit baseline must not take precedence over a stale preview patch.
+    run(&["--list", "--diff", ".mutator/stale.patch"], 5);
     run(&[], 4);
     fs::write(root.join(test), passing).unwrap();
     warm["mutants"]

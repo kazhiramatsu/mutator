@@ -5,7 +5,9 @@
 use anyhow::{Result, ensure};
 use mutator_core::diff::SelectMode;
 use mutator_runner::{
-    Candidate, Language, Outcome, Report, Row, Verdict, changes::Changes, plan_rows,
+    Candidate, Language, Outcome, Report, Row, Verdict,
+    changes::{Changes, Patch},
+    plan_rows,
 };
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -125,7 +127,28 @@ pub fn run(adapter: &mut impl Adapter, opts: Options) -> Result<u8> {
 }
 
 fn drive(adapter: &mut impl Adapter, opts: Options) -> Result<u8> {
-    let inventory = adapter.discover()?;
+    let (inventory, changes) = match opts.selection {
+        Selection::All => (adapter.discover()?, Changes::full("--all")),
+        Selection::Since(rev) => {
+            let inventory = adapter.discover()?;
+            let changes = Changes::since(&rev, inventory.as_ref(), adapter.language())?;
+            (inventory, changes)
+        }
+        Selection::Patch(text) => {
+            let invalid = |e: anyhow::Error| {
+                eprintln!("invalid diff: {e:#}");
+                Abort(5)
+            };
+            // Discovery can run the original suite (e.g. PHPUnit). Reject stale
+            // inputs first, then check again when matching the discovered scopes.
+            let patch = Patch::preflight(&text, adapter.language()).map_err(invalid)?;
+            let inventory = adapter.discover()?;
+            let changes = patch
+                .select(inventory.as_ref(), adapter.language())
+                .map_err(invalid)?;
+            (inventory, changes)
+        }
+    };
     let sites = inventory.as_ref();
     let mut ids = HashSet::with_capacity(sites.len());
     for site in sites {
@@ -136,18 +159,6 @@ fn drive(adapter: &mut impl Adapter, opts: Options) -> Result<u8> {
         );
     }
     drop(ids);
-    let language = adapter.language();
-    let changes = match opts.selection {
-        Selection::All => Changes::full("--all"),
-        Selection::Since(rev) => Changes::since(&rev, sites, language)?,
-        Selection::Patch(text) => match Changes::patch(&text, sites, language) {
-            Ok(c) => c,
-            Err(e) => {
-                eprintln!("invalid diff: {e:#}");
-                return Ok(5);
-            }
-        },
-    };
     let selected: Vec<_> = sites
         .iter()
         .filter(|c| changes.matches(c, opts.scope))

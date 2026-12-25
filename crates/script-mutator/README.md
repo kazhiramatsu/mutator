@@ -58,7 +58,8 @@ php-mutator --since origin/main --cache-key local-v1 -j 4
 php-mutator --all --cache-key local-v1 --json
 ```
 
-**A cold PHP preview runs PHPUnit.** The adapter writes its coverage XML and
+**A cold PHP preview runs PHPUnit after validating any supplied patch.**
+The adapter writes its coverage XML and
 JUnit reports to a temporary directory. It supplies those same reports to the
 [Infection CLI](https://infection.github.io/guide/command-line-options.html)
 for discovery and each batch, skipping duplicate initial tests. Discovery uses
@@ -71,7 +72,9 @@ native CLI to enforce project MSI thresholds.
 
 - Default selection compares with HEAD. `--since REV` uses the merge base.
   `--diff FILE` validates a project-relative unified patch against files on
-  disk. `--all` selects the entire inventory.
+  disk before discovery, then checks it again during selection. A stale patch
+  exits with code 5 before running the original suite, including on a cold
+  preview. `--all` selects the entire inventory.
 - Default scope selects changed functions or methods. `--scope node` selects
   source spans (start lines in Infection). As with the Rust and Go adapters,
   deletion ranges include adjacent lines. Changes to recognized tests,

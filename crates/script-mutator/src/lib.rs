@@ -229,6 +229,9 @@ impl Adapter for Project<'_> {
     }
 
     fn discover(&mut self) -> Result<Self::Inventory> {
+        // Fingerprinting can load the project's autoloader. Wait until the
+        // driver has checked an external patch before consulting the cache.
+        (self.cache, self.store) = cache::load(&self.args, self.runner)?;
         if self.store.sites.is_empty() {
             // Some runners require a green suite or coverage to enumerate IDs.
             if self.runner.baseline_before_discovery() {
@@ -340,12 +343,11 @@ fn execute(args: Args, runner: &dyn Runner) -> Result<u8> {
         },
         preview: args.list,
     };
-    let (cache, store) = cache::load(&args, runner)?;
     let mut project = Project {
         args,
         runner,
-        cache,
-        store,
+        cache: None,
+        store: cache::Store::default(),
         tmp: tempfile::tempdir()?,
         measured: false,
     };

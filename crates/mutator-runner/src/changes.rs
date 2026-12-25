@@ -57,6 +57,49 @@ fn check_path(path: &str) -> Result<()> {
     Ok(())
 }
 
+/// An external patch can be checked before discovery and reused for selection.
+pub struct Patch(Vec<FileDiff>);
+
+impl Patch {
+    pub fn preflight(text: &str, language: Language<'_>) -> Result<Self> {
+        let patch = Self::parse(text)?;
+        patch.select(&[], language)?;
+        Ok(patch)
+    }
+
+    fn parse(text: &str) -> Result<Self> {
+        let files = parse_unified_diff(text);
+        ensure!(
+            text.trim().is_empty() || !files.is_empty(),
+            "expected a unified diff"
+        );
+        let headers = text.lines().filter(|line| line.starts_with("@@")).count();
+        ensure!(
+            headers == files.iter().map(|file| file.hunks.len()).sum::<usize>(),
+            "invalid hunk header"
+        );
+        Ok(Self(files))
+    }
+
+    pub fn select(&self, candidates: &[Candidate], language: Language<'_>) -> Result<Changes> {
+        Changes::from_files(&self.0, candidates, language, true)
+    }
+}
+
+fn verify_mode(file: &FileDiff, name: &str) -> Result<()> {
+    let executable = match (file.old_mode.as_deref(), file.new_mode.as_deref()) {
+        (Some("100644"), Some("100755")) => true,
+        (Some("100755"), Some("100644")) => false,
+        _ => anyhow::bail!("unsupported mode change for {name}"),
+    };
+    // Git represents regular file modes by the owner's execute bit.
+    ensure!(
+        cfg!(unix) && (crate::executable_bits(Path::new(name))? & 0o100 != 0) == executable,
+        "cannot verify executable mode for {name}"
+    );
+    Ok(())
+}
+
 impl Changes {
     pub fn full(reason: &str) -> Self {
         Self {
@@ -92,7 +135,7 @@ impl Changes {
             "--",
             ".",
         ])?;
-        let mut changes = Self::parse(&text, candidates, language, false)?;
+        let mut changes = Self::from_files(&Patch::parse(&text)?.0, candidates, language, false)?;
         for path in untracked(language)? {
             if (language.global)(&path)
                 || (path.ends_with(language.extension)
@@ -113,27 +156,17 @@ impl Changes {
     }
 
     pub fn patch(text: &str, candidates: &[Candidate], language: Language<'_>) -> Result<Self> {
-        Self::parse(text, candidates, language, true)
+        Patch::parse(text)?.select(candidates, language)
     }
 
-    fn parse(
-        text: &str,
+    fn from_files(
+        files: &[FileDiff],
         candidates: &[Candidate],
         language: Language<'_>,
         external: bool,
     ) -> Result<Self> {
-        let files = parse_unified_diff(text);
-        ensure!(
-            text.trim().is_empty() || !files.is_empty(),
-            "expected a unified diff"
-        );
-        let headers = text.lines().filter(|line| line.starts_with("@@")).count();
-        ensure!(
-            headers == files.iter().map(|file| file.hunks.len()).sum::<usize>(),
-            "invalid hunk header"
-        );
         let mut changes = Changes::default();
-        for file in &files {
+        for file in files {
             let old = file.old_path.as_deref();
             let new = file.new_path.as_deref();
             let name = new.or(old).context("diff has no file name")?;
@@ -142,9 +175,11 @@ impl Changes {
             }
             let source_file = new.is_some_and(|s| s.ends_with(language.extension));
             let global = old.into_iter().chain(new).any(language.global);
+            let removed_source =
+                !source_file && old.is_some_and(|s| s.ends_with(language.extension));
             if global {
                 changes.reason = Some(format!("test or build input: {name}"));
-            } else if !source_file && old.is_some_and(|s| s.ends_with(language.extension)) {
+            } else if removed_source {
                 changes.reason = Some(format!("removed {} source: {name}", language.name));
             }
             if new.is_none() {
@@ -157,23 +192,42 @@ impl Changes {
                 continue;
             }
             // Full selection still promises the supplied patch matches this checkout.
-            if !source_file && !(external && global) {
+            if !source_file && !(external && (global || removed_source)) {
                 continue;
+            }
+            if external
+                && file.renamed
+                && let Some(old) = old
+            {
+                // A separate rename or creation can repopulate the old path.
+                ensure!(
+                    !Path::new(old).try_exists()?
+                        || files.iter().any(|f| f.new_path.as_deref() == Some(old)),
+                    "renamed file still exists: {old}"
+                );
             }
             if file.binary {
                 ensure!(!external, "cannot verify binary diff for {name}");
                 changes.reason = Some(format!("binary {} source: {name}", language.name));
                 continue;
             }
-            if file.hunks.is_empty() && file.old_path.as_deref() == Some(name) {
-                ensure!(!external, "missing {} diff hunks for {name}", language.name);
-                // Git can emit only mode headers for an unchanged file.
-                continue;
-            }
             ensure!(
                 fs::canonicalize(name)?.starts_with(std::env::current_dir()?.canonicalize()?),
                 "source outside workspace: {name}"
             );
+            let mode_change = file.old_mode.is_some() || file.new_mode.is_some();
+            if external && mode_change {
+                verify_mode(file, name)?;
+            }
+            if file.hunks.is_empty() && old == new {
+                ensure!(
+                    !external || mode_change,
+                    "missing {} diff hunks for {name}",
+                    language.name
+                );
+                changes.reason = Some(format!("file mode changed: {name}"));
+                continue;
+            }
             let source = fs::read_to_string(name).with_context(|| format!("reading {name}"))?;
             if !source_file {
                 verify(file, &source, name, &[])?;
@@ -186,6 +240,7 @@ impl Changes {
                 .collect();
             if !verify(file, &source, name, &scopes)? {
                 changes.reason = Some(format!("edit outside known mutation scopes: {name}"));
+                continue;
             }
             let ranges = changes.ranges.entry(name.into()).or_default();
             if file.old_path.as_deref() != Some(name) {
@@ -224,7 +279,7 @@ fn verify(file: &FileDiff, source: &str, name: &str, scopes: &[Range]) -> Result
         let mut new_count = 0;
         let mut pending_deletion = false;
         ensure!(n > 0 && n <= lines.len() + 1, "invalid start at {name}:{n}");
-        for line in &h.lines {
+        for (index, line) in h.lines.iter().enumerate() {
             if !line.starts_with('+') {
                 old_count += 1;
             }
@@ -235,6 +290,10 @@ fn verify(file: &FileDiff, source: &str, name: &str, scopes: &[Range]) -> Result
             ensure!(
                 lines.get(n - 1).copied() == Some(&line[1..]),
                 "new text does not match {name}:{n}"
+            );
+            ensure!(
+                (h.unterminated == Some(index)) == (n == lines.len() && !source.ends_with('\n')),
+                "final newline does not match {name}:{n}"
             );
             if let Some(added) = line.strip_prefix('+') {
                 if (pending_deletion || !added.trim().is_empty())
@@ -293,7 +352,7 @@ mod tests {
     #[test]
     fn rust_removal_and_build_inputs_force_full_selection() {
         for patch in [
-            "diff --git a/src/old.rs b/src/old.txt\nrename from src/old.rs\nrename to src/old.txt\n",
+            "diff --git a/src/old.rs b/Cargo.toml\nrename from src/old.rs\nrename to Cargo.toml\n",
             "--- a/src/old.rs\n+++ /dev/null\n@@ -1 +0,0 @@\n-gone\n",
             "--- a/Cargo.toml\n+++ b/Cargo.toml\n@@ -1 +1 @@\n-a\n+[package]\n",
         ] {
