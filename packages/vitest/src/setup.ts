@@ -254,9 +254,10 @@ if (ns.collect) {
 const HEARTBEAT_INTERVAL_NS = 100_000_000n;
 const heartbeatPath = config.heartbeat;
 const heartbeatFs = heartbeatPath && globalThis.navigator?.userAgent !== 'Cloudflare-Workers'
-  ? (process.getBuiltinModule?.('node:fs') as { appendFileSync?: typeof import('node:fs').appendFileSync } | undefined)
+  ? (process.getBuiltinModule?.('node:fs') as { writeFileSync?: typeof import('node:fs').writeFileSync } | undefined)
   : undefined;
-const appendHeartbeat = heartbeatFs?.appendFileSync;
+// Not appendFileSync: it calls what `fs.writeFileSync` is by then, which a test may have mocked.
+const writeHeartbeat = heartbeatFs?.writeFileSync;
 // Captured before any test file can install fake timers.
 const realHrtime = typeof process !== 'undefined' && typeof process.hrtime?.bigint === 'function'
   ? process.hrtime.bigint.bind(process.hrtime)
@@ -264,12 +265,12 @@ const realHrtime = typeof process !== 'undefined' && typeof process.hrtime?.bigi
 let lastHeartbeatNs = 0n;
 
 function beat(): void {
-  if (!heartbeatPath || !appendHeartbeat || !realHrtime) return;
+  if (!heartbeatPath || !writeHeartbeat || !realHrtime) return;
   const nowNs = realHrtime();
   if (lastHeartbeatNs !== 0n && nowNs - lastHeartbeatNs < HEARTBEAT_INTERVAL_NS) return;
   lastHeartbeatNs = nowNs;
   try {
-    appendHeartbeat(heartbeatPath, `${nowNs}\n`);
+    writeHeartbeat(heartbeatPath, `${nowNs}\n`, { flag: 'a' });
   } catch {
     // A cancelled or timed-out run may already have removed the file; never fail the test.
   }

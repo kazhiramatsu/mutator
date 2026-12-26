@@ -391,6 +391,11 @@ describe('process hygiene', () => {
       const fakeSteps = Array.from({ length: 8 }, (_, i) => `test/fake-timers.test.ts#step ${i + 1}`);
       const fakeResult = await session.runMutant(survivor.key, fakeSteps, { timeoutMs: 40_000, stallMs: 2500 });
       expect(fakeResult.status).toBe('Survived');
+
+      // A mocked `fs.writeFileSync` neither counts the heartbeats as calls nor keeps them from the file.
+      const mockedSteps = Array.from({ length: 8 }, (_, i) => `test/mocked-fs.test.ts#step ${i + 1}`);
+      const mockedResult = await session.runMutant(survivor.key, mockedSteps, { timeoutMs: 40_000, stallMs: 2500 });
+      expect(mockedResult.status).toBe('Survived');
     } finally {
       await session.close();
     }
