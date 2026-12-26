@@ -179,8 +179,9 @@ function location(e: ReportEntry, root: string): string {
 /** Characters of a long side shown before its difference. */
 const CONTEXT = 20;
 
-/** `original -> replacement` on one line. A side over `max` characters is cut around the first difference, which would not show otherwise. */
-export function changeLine({ original, replacement }: Pick<Mutant, 'original' | 'replacement'>, max = 60): string {
+/** `original -> replacement` on one line. A side over 60 characters is cut around the first difference, which would not show otherwise. */
+export function changeLine({ original, replacement }: Pick<Mutant, 'original' | 'replacement'>): string {
+  const max = 60;
   const before = flat(original);
   const after = flat(replacement);
   // LogicalOperator wraps its replacement and the operands in parentheses: compare behind the added ones.
